@@ -1,0 +1,6 @@
+build/
+*.xcodeproj
+*.xcworkspace
+Resources/
+README.md
+.DS_Store

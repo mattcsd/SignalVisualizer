@@ -1,0 +1,142 @@
+#pragma once
+
+#include "../App/WindowRegistry.h"
+#include "../Audio/AudioEngine.h"
+#include "../Audio/SignalPlayer.h"
+#include "../Dsp/Types.h"
+#include "Plot.h"
+#include "PlotWindow.h"
+
+#include <juce_gui_extra/juce_gui_extra.h>
+
+#include <memory>
+#include <vector>
+
+namespace sv
+{
+/** Simple Component that forwards its resized() callback to a lambda
+    (avoids subclassing the whole window for layout logic). */
+class ResizableContent : public juce::Component
+{
+public:
+    std::function<void()> onResized;
+    void resized() override
+    {
+        if (onResized)
+            onResized();
+    }
+};
+
+/** The analysis window (port of ControlMenu): keeps the parameters of the
+    nine analysis methods and opens one plot window per view, restoring the
+    original application's multi-window architecture (a column of plot windows
+    appears next to the parameter window).
+*/
+class AnalysisWindow final : public juce::DocumentWindow,
+                             private juce::Timer
+{
+public:
+    AnalysisWindow (const juce::String& name, sv::Signal signal, AudioEngine& engine);
+    ~AnalysisWindow() override;
+
+    void closeButtonPressed() override;
+    void resized() override;
+
+private:
+    // ---- state ------------------------------------------------------------
+    sv::Signal signal;
+    AudioEngine& engine;
+    SignalPlayer player;
+
+    double midPointSeconds = 0.0;    // analysis window centre (STFT-style views)
+    double spanStartSeconds = 0.0;   // selected span (playback)
+    double spanEndSeconds = 0.0;
+    bool hasSpan = false;
+
+    std::vector<std::unique_ptr<PlotWindow>> plotWindows;
+    std::vector<Plot*> plots;        // non-owning view of plotWindows' plots
+    std::vector<Plot*> timePlots;    // plots whose x-axis is time (cursor/highlight)
+    int nextPlotX = 0, nextPlotY = 0;
+    std::function<void()> refreshSpectrum; // re-computes the STFT spectrum at midPointSeconds
+
+    // ---- controls ---------------------------------------------------------
+    juce::Component paramPanel;
+
+    juce::ComboBox methodSelector;
+    juce::ComboBox windowType;
+    juce::Slider windowSizeSlider;
+    juce::Slider overlapSlider;
+    juce::ComboBox nfftCombo;
+    juce::Slider minFreqSlider;
+    juce::Slider maxFreqSlider;
+    juce::ComboBox drawStyle;
+    juce::ToggleButton showPitchToggle;
+
+    juce::ComboBox pitchMethod;
+    juce::Slider minPitchSlider;
+    juce::Slider maxPitchSlider;
+
+    juce::ComboBox filterType;
+    juce::Slider fundMultSlider;
+    juce::Slider centerFreqSlider;
+    juce::Slider percentageSlider;
+    juce::Slider fcutSlider;
+    juce::Slider fcut1Slider;
+    juce::Slider fcut2Slider;
+    juce::ToggleButton filterSpectrogramView;
+
+    juce::Slider betaSlider;
+
+    juce::TextButton plotButton { "Plot" };
+    juce::TextButton playButton { "Play" };
+    juce::TextButton stopButton { "Stop" };
+    juce::TextButton saveCsvButton { "Save to CSV" };
+    juce::TextButton helpButton { "Help" };
+    juce::TextButton filterResponseButton { "Show Filter Response" };
+
+    juce::Label statusLabel;
+    juce::Slider positionSlider;
+    juce::Slider windowPositionSlider;
+
+    // ---- helpers ----------------------------------------------------------
+    void buildUi();
+    void updateUiState (juce::String method);
+
+    StftParams currentStftParams() const;
+    void requestAnalysis();
+
+    // per-method analysis
+    void showWaveform();
+    void showFourierTransform();
+    void showStft();
+    void showSpectrogram (bool withStft);
+    void showEnergy();
+    void showPitch();
+    void showSpectralCentroid();
+    void showFiltering();
+
+    Plot& newPlot (juce::String title, juce::String xLabel, juce::String yLabel, bool timeAxis = false);
+    void clearPlots();
+    void enableSpanSelection (Plot& plot);
+    bool stftParametersValid (const StftParams& params, int winLen);
+    bool spectrogramSizeIsSafe (const StftParams& params, int winLen, int hop);
+    juce::String formatTimestamp (double seconds) const;
+
+    // playback
+    void playRequested();
+    void stopPlayback();
+    void timerCallback() override;
+
+    // cursor position tracking (audio-driven with wall-clock fallback)
+    double playbackStartWallSeconds = 0.0;
+    double playbackStartPosSeconds = 0.0;
+    double lastAudioPos = -1.0;
+
+    void saveToCsv();
+    void writeCsv (const juce::File& file);
+    void showHelp();
+    void showFilterResponse();
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AnalysisWindow)
+};
+} // namespace sv
