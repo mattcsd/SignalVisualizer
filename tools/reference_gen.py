@@ -92,6 +92,101 @@ def mel_reference():
     print("row 7 =", repr(weights[7].tolist()))
 
 
+def _hz_to_mel(hz):
+    """librosa.hz_to_mel (Slaney, htk=False)."""
+    f_sp = 200.0 / 3
+    min_log_hz = 1000.0
+    min_log_mel = min_log_hz / f_sp
+    logstep = np.log(6.4) / 27.0
+    mels = hz / f_sp
+    return np.where(hz >= min_log_hz, min_log_mel + np.log(hz / min_log_hz) / logstep, mels)
+
+
+def _mel_to_hz(mels):
+    """librosa.mel_to_hz (Slaney, htk=False)."""
+    f_sp = 200.0 / 3
+    min_log_hz = 1000.0
+    min_log_mel = min_log_hz / f_sp
+    logstep = np.log(6.4) / 27.0
+    freqs = f_sp * mels
+    return np.where(mels >= min_log_mel, min_log_hz * np.exp(logstep * (mels - min_log_mel)), freqs)
+
+
+def _mel_basis(n_mels, n_fft, sr, fmin, fmax):
+    """librosa.filters.mel (Slaney norm), pure numpy."""
+    mel_f = _mel_to_hz(_hz_to_mel(fmin) + (_hz_to_mel(fmax) - _hz_to_mel(fmin)) * np.arange(n_mels + 2) / (n_mels + 1))
+    fftfreqs = np.fft.rfftfreq(n_fft, 1 / sr)
+    fdiff = np.diff(mel_f)
+    ramps = mel_f[:, None] - fftfreqs[None, :]
+    weights = np.zeros((n_mels, n_fft // 2 + 1))
+    for i in range(n_mels):
+        lower = -ramps[i] / fdiff[i]
+        upper = ramps[i + 2] / fdiff[i + 1]
+        weights[i] = np.maximum(0, np.minimum(lower, upper))
+    enorm = 2.0 / (mel_f[2 : n_mels + 2] - mel_f[:n_mels])
+    weights *= enorm[:, None]
+    return weights
+
+
+def _stft_centered(y, n_fft, hop_length, win_length, window):
+    """librosa.stft with center=True, pad_mode='constant'."""
+    pad = n_fft // 2
+    y_pad = np.pad(y, (pad, pad), mode="constant")
+    n_frames = 1 + (len(y_pad) - win_length) // hop_length
+    frames = np.empty((n_fft // 2 + 1, n_frames))
+    for f in range(n_frames):
+        start = f * hop_length
+        seg = y_pad[start : start + win_length] * window
+        frames[:, f] = np.abs(np.fft.rfft(seg, n_fft))
+    return frames
+
+
+def _amplitude_to_db(mag, ref, top_db=80.0):
+    """librosa.amplitude_to_db with ref=np.max and default amin/top_db."""
+    amin = 1e-5
+    mag_db = 20.0 * np.log10(np.maximum(amin, mag)) - 20.0 * np.log10(np.maximum(amin, ref))
+    return np.maximum(mag_db, mag_db.max() - top_db)
+
+
+def _power_to_db(power, ref, top_db=80.0):
+    """librosa.power_to_db with ref=np.max and default amin/top_db."""
+    amin = 1e-5
+    power_db = 10.0 * np.log10(np.maximum(amin, power)) - 10.0 * np.log10(np.maximum(amin, ref))
+    return np.maximum(power_db, power_db.max() - top_db)
+
+
+def spectrograms():
+    """Reference frames of the linear and mel spectrograms of a fixed tone.
+
+    Computed in pure numpy but replicating librosa's algorithms exactly
+    (center=True framing, amplitude/power_to_db with ref=np.max, Slaney mel
+    filterbank); the mel basis itself is separately pinned to real librosa
+    output by mel_reference()."""
+    print("== spectrogram references (440 Hz tone) ==")
+    fs, n = 8000.0, 8000
+    t = np.arange(n) / fs
+    y = 0.8 * np.sin(2 * np.pi * 440.0 * t)
+
+    n_fft, hop, win = 1024, 256, 512
+    window = np.hanning(win)
+    D = _stft_centered(y, n_fft, hop, win, window)
+    lin_db = _amplitude_to_db(D, ref=D.max())
+
+    n_mels, fmin, fmax = 32, 0.0, 4000.0
+    mel_basis = _mel_basis(n_mels, n_fft, fs, fmin, fmax)
+    S = mel_basis @ (D ** 2)
+    mel_db = _power_to_db(S, ref=S.max())
+
+    print("linear shape =", lin_db.shape)
+    print("linear maxDb =", repr(float(lin_db.max())))
+    print("linear frame 3 bins [10,20,40] =", repr(lin_db[[10, 20, 40], 3].tolist()))
+    print("linear frame 30 bins [10,20,40] =", repr(lin_db[[10, 20, 40], 30].tolist()))
+    print("mel shape =", mel_db.shape)
+    print("mel maxDb =", repr(float(mel_db.max())))
+    print("mel frame 3 bands [0,8,16,31] =", repr(mel_db[[0, 8, 16, 31], 3].tolist()))
+    print("mel frame 30 bands [0,8,16,31] =", repr(mel_db[[0, 8, 16, 31], 30].tolist()))
+
+
 def full_checks():
     """Checks that require scipy/librosa (optional)."""
     try:
@@ -132,6 +227,7 @@ def main():
     fft()
     stft()
     mel_reference()
+    spectrograms()
     if args.full:
         full_checks()
 

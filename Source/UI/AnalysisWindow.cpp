@@ -56,7 +56,9 @@ AnalysisWindow::AnalysisWindow (const juce::String& name, sv::Signal sig, AudioE
     buildUi();
     setContentNonOwned (&paramPanel, true);
 
-    player.setSignal (std::make_shared<const Signal> (signal));
+    originalSignal = std::make_shared<const Signal> (signal);
+    playbackSignal = originalSignal;
+    player.setSignal (originalSignal);
 
     // Show the window (top-level) and register it with the main window so it
     // appears in the "Open windows" menu.
@@ -479,13 +481,16 @@ void AnalysisWindow::clearPlots()
     refreshSpectrum = nullptr;
 }
 
-void AnalysisWindow::enableSpanSelection (Plot& p)
+void AnalysisWindow::enableSpanSelection (Plot& p, std::shared_ptr<const Signal> playSignal)
 {
     p.setSpanSelectionEnabled (true);
-    p.onSpanSelected = [this] (double x0, double x1) {
+    p.onSpanSelected = [this, playSignal] (double x0, double x1) {
         spanStartSeconds = x0;
         spanEndSeconds = x1;
         hasSpan = true;
+        // Spans on a filtered view play the filtered signal; spans anywhere
+        // else fall back to the original signal.
+        playbackSignal = playSignal ? playSignal : originalSignal;
         for (auto* plot : timePlots)
             plot->setHighlightRegion (x0, x1);
         playRequested();
@@ -578,6 +583,10 @@ void AnalysisWindow::showFourierTransform()
     const size_t n = signal.samples.size();
     const int fftSize = nextPowerOfTwo (static_cast<int> (n));
 
+    // The original used np.fft.fft(audio) / lenAudio with no zero padding; we
+    // pad to the next power of two and normalise by 1/fftSize (the same
+    // normalisation the STFT view uses), which only shifts the dB scale by a
+    // constant for a given signal length.
     auto spectrum = oneSidedSpectrum (signal.samples.data(), fftSize, 1.0f / static_cast<float> (fftSize));
 
     std::vector<double> freqs (spectrum.magnitudes.size() - 1);
@@ -644,8 +653,33 @@ void AnalysisWindow::showStft()
         p.setLine (0, std::move (spec));
     };
 
-    // Single spectrum window; the analysis window is moved with the
-    // "window position" slider in the control window (no waveform window).
+    // Waveform window: click to move the analysis window (the original's
+    // STFT view did exactly this on its time-domain axis).
+    auto& p0 = newPlot ("Waveform", "Time (s)", "Amplitude", true);
+    p0.setXRangesFor (0.0, signal.durationSeconds());
+    p0.setYRangesFor (-1.1, 1.1);
+    {
+        Plot::LineSeries wave;
+        const size_t m = signal.samples.size();
+        wave.x.resize (m);
+        wave.y.resize (m);
+        for (size_t i = 0; i < m; ++i)
+        {
+            wave.x[i] = static_cast<double> (i) / signal.sampleRate;
+            wave.y[i] = signal.samples[i];
+        }
+        p0.addLine (std::move (wave));
+    }
+    p0.onClick = [this] (double x, double) {
+        midPointSeconds = juce::jlimit (0.0, signal.durationSeconds(), x);
+        windowPositionSlider.setValue (midPointSeconds, juce::dontSendNotification);
+        if (refreshSpectrum)
+            refreshSpectrum();
+    };
+    enableSpanSelection (p0);
+    p0.setCursor (midPointSeconds);
+
+    // Spectrum window.
     auto& p1 = newPlot ("Frequency Spectrum at Selected Window", "Frequency (Hz)", "Magnitude (dB)");
     p1.setXLog (true);
     p1.setXRangesFor (std::max (20.0, params.minFrequencyHz),
@@ -654,7 +688,11 @@ void AnalysisWindow::showStft()
     p1.addLine ({});
 
     Plot* spectrumPlot = &p1;
-    refreshSpectrum = [this, updateSpectrum, spectrumPlot] { updateSpectrum (*spectrumPlot); };
+    refreshSpectrum = [this, updateSpectrum, spectrumPlot] {
+        for (auto* plot : timePlots)
+            plot->setCursor (midPointSeconds); // keep the waveform cursor on the window
+        updateSpectrum (*spectrumPlot);
+    };
     updateSpectrum (p1);
 }
 
@@ -697,10 +735,8 @@ void AnalysisWindow::showSpectrogram (bool withStft)
     auto& p1 = newPlot ("Spectrogram", "Time (s)", "Frequency (Hz)", true);
     p1.setXRangesFor (0.0, spec.timeEdges.empty() ? 1.0 : spec.timeEdges.back());
     p1.setYRangesFor (minF > 0.0 ? minF : 0.0, maxF);
-    if (! spec.mel)
-        p1.setYLog (false);
     p1.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames,
-                       spec.timeEdges, spec.freqEdges, -80.0, 0.0);
+                       spec.timeEdges, spec.freqEdges, -80.0, 0.0, spec.mel);
 
     p1.onHoverText = [] (double x, double y) {
         return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
@@ -940,7 +976,7 @@ void AnalysisWindow::showSpectralCentroid()
     const double minF = std::max (0.0, params.minFrequencyHz);
     const double maxF = std::min (params.maxFrequencyHz, signal.sampleRate / 2.0);
     p2.setYRangesFor (minF, maxF);
-    p2.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames, spec.timeEdges, spec.freqEdges, -80.0, 0.0);
+    p2.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames, spec.timeEdges, spec.freqEdges, -80.0, 0.0, spec.mel);
 
     // Click the spectrogram to move the centroid window; drag to select a span.
     enableSpanSelection (p2);
@@ -995,7 +1031,7 @@ void AnalysisWindow::showFiltering()
 
     if (! filterSpectrogramView.getToggleState())
     {
-        auto& p0 = newPlot ("Original Signal", "Time (s)", "Amplitude");
+        auto& p0 = newPlot ("Original Signal", "Time (s)", "Amplitude", true);
         p0.setXRangesFor (0.0, signal.durationSeconds());
         p0.setYRangesFor (-1.1, 1.1);
         Plot::LineSeries orig;
@@ -1004,7 +1040,10 @@ void AnalysisWindow::showFiltering()
         p0.addLine (std::move (orig));
         enableSpanSelection (p0);
 
-        auto& p1 = newPlot ("Filtered Signal (" + type + ")", "Time (s)", "Amplitude");
+        // Spans on the filtered waveform play the filtered signal (as in the
+        // original, where each axis had its own selector).
+        auto filteredShared = std::make_shared<const Signal> (filtered, signal.sampleRate);
+        auto& p1 = newPlot ("Filtered Signal (" + type + ")", "Time (s)", "Amplitude", true);
         p1.setXRangesFor (0.0, signal.durationSeconds());
         p1.setYRangesFor (-1.1, 1.1);
         Plot::LineSeries filt;
@@ -1012,6 +1051,7 @@ void AnalysisWindow::showFiltering()
         filt.y.assign (filtered.begin(), filtered.end());
         filt.colour = juce::Colours::darkred;
         p1.addLine (std::move (filt));
+        enableSpanSelection (p1, std::move (filteredShared));
     }
     else
     {
@@ -1019,13 +1059,14 @@ void AnalysisWindow::showFiltering()
         const int winLen = std::max (1, static_cast<int> (params.windowSizeSeconds * signal.sampleRate));
         const int hop = std::max (1, winLen - static_cast<int> (params.overlapSeconds * signal.sampleRate));
 
-        Signal filteredSignal (filtered, signal.sampleRate);
-
         if (! stftParametersValid (params, winLen))
             return;
 
         if (! spectrogramSizeIsSafe (params, winLen, hop))
             return;
+
+        auto filteredShared = std::make_shared<const Signal> (filtered, signal.sampleRate);
+        const Signal& filteredSignal = *filteredShared;
 
         SpectrogramResult specOrig, specFilt;
         if (drawStyle.getText() == "Mel")
@@ -1042,17 +1083,40 @@ void AnalysisWindow::showFiltering()
         const double minF = std::max (0.0, params.minFrequencyHz);
         const double maxF = std::min (params.maxFrequencyHz, signal.sampleRate / 2.0);
 
-        auto& p0 = newPlot ("Original Signal Spectrogram", "Time (s)", "Frequency (Hz)");
+        // Optional pitch overlay (the original honoured "Show pitch" here).
+        auto pitchCurve = [&] (const Signal& s, juce::Colour colour) {
+            Plot::LineSeries curve;
+            curve.colour = colour;
+            curve.width = 1.5f;
+            const auto pitch = estimatePitch (s, PitchMethod::crossCorrelation,
+                                              minPitchSlider.getValue(), maxPitchSlider.getValue(),
+                                              2048, std::max (1, hop));
+            for (size_t i = 0; i < pitch.times.size(); ++i)
+                if (pitch.voiced[i])
+                {
+                    curve.x.push_back (pitch.times[i]);
+                    curve.y.push_back (pitch.f0Hz[i]);
+                }
+            return curve;
+        };
+
+        auto& p0 = newPlot ("Original Signal Spectrogram", "Time (s)", "Frequency (Hz)", true);
         p0.setXRangesFor (0.0, specOrig.timeEdges.empty() ? 1.0 : specOrig.timeEdges.back());
         p0.setYRangesFor (minF, maxF);
         p0.setSpectrogram (specOrig.dbValues, specOrig.numBins, specOrig.numFrames,
-                           specOrig.timeEdges, specOrig.freqEdges, -80.0, 0.0);
+                           specOrig.timeEdges, specOrig.freqEdges, -80.0, 0.0, specOrig.mel);
+        if (showPitchToggle.getToggleState())
+            p0.addLine (pitchCurve (signal, juce::Colours::lime));
+        enableSpanSelection (p0);
 
-        auto& p1 = newPlot ("Filtered Signal Spectrogram (" + type + ")", "Time (s)", "Frequency (Hz)");
+        auto& p1 = newPlot ("Filtered Signal Spectrogram (" + type + ")", "Time (s)", "Frequency (Hz)", true);
         p1.setXRangesFor (0.0, specFilt.timeEdges.empty() ? 1.0 : specFilt.timeEdges.back());
         p1.setYRangesFor (minF, maxF);
         p1.setSpectrogram (specFilt.dbValues, specFilt.numBins, specFilt.numFrames,
-                           specFilt.timeEdges, specFilt.freqEdges, -80.0, 0.0);
+                           specFilt.timeEdges, specFilt.freqEdges, -80.0, 0.0, specFilt.mel);
+        if (showPitchToggle.getToggleState())
+            p1.addLine (pitchCurve (filteredSignal, juce::Colours::cyan));
+        enableSpanSelection (p1, filteredShared);
     }
 }
 
@@ -1165,6 +1229,8 @@ juce::String AnalysisWindow::formatTimestamp (double seconds) const
 
 void AnalysisWindow::playRequested()
 {
+    player.setSignal (playbackSignal);
+
     if (! hasSpan)
         player.playAt (positionSlider.getValue());
     else

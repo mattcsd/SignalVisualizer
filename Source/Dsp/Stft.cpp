@@ -19,6 +19,10 @@ std::vector<double> StftResult::frameTimes() const
 
 std::vector<double> StftResult::timeEdges() const
 {
+    // Bin edges at hop*i / sampleRate. librosa (center=True) places the frame
+    // *centres* on these times and extends the first/last bins half a hop past
+    // the signal; we instead use them as bin edges so the axis runs exactly
+    // from 0 to the signal duration.
     std::vector<double> t (static_cast<size_t> (numFrames) + 1);
     for (int i = 0; i <= numFrames; ++i)
         t[static_cast<size_t> (i)] = static_cast<double> (hopLength) * static_cast<double> (i) / sampleRate;

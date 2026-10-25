@@ -3,6 +3,7 @@
 #include "FftEngine.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -340,20 +341,75 @@ PitchResult cepstrumPitch (const Signal& signal, double fmin, double fmax,
 }
 
 //==============================================================================
+namespace
+{
+/** Median of a small window; mirrors the 5-point median smoothing the original
+    applied to its YIN output (scipy.ndimage.median_filter, size=5), except that
+    unvoiced frames are skipped rather than poisoning the median (in the
+    original, NaNs propagated and silently carved gaps next to unvoiced frames).
+    Voiced frames keep their estimate when the whole window is unvoiced. */
+void medianSmoothPitch (PitchResult& result)
+{
+    const int n = static_cast<int> (result.f0Hz.size());
+    if (n <= 1)
+        return;
+
+    std::vector<float> smoothed (static_cast<size_t> (n));
+    for (int i = 0; i < n; ++i)
+    {
+        if (! result.voiced[static_cast<size_t> (i)])
+        {
+            smoothed[static_cast<size_t> (i)] = result.f0Hz[static_cast<size_t> (i)];
+            continue;
+        }
+
+        std::array<float, 5> window;
+        int count = 0;
+        for (int j = i - 2; j <= i + 2; ++j)
+        {
+            if (j < 0 || j >= n || ! result.voiced[static_cast<size_t> (j)])
+                continue;
+            window[static_cast<size_t> (count++)] = result.f0Hz[static_cast<size_t> (j)];
+        }
+
+        if (count == 0)
+        {
+            smoothed[static_cast<size_t> (i)] = result.f0Hz[static_cast<size_t> (i)];
+            continue;
+        }
+
+        std::sort (window.begin(), window.begin() + count);
+        smoothed[static_cast<size_t> (i)] = (count % 2 == 1)
+                                                ? window[static_cast<size_t> (count / 2)]
+                                                : 0.5f * (window[static_cast<size_t> (count / 2 - 1)]
+                                                          + window[static_cast<size_t> (count / 2)]);
+    }
+
+    result.f0Hz = std::move (smoothed);
+}
+} // namespace
+
 PitchResult estimatePitch (const Signal& signal, PitchMethod method,
                            double fmin, double fmax, int frameLength, int hopLength)
 {
+    PitchResult result;
     switch (method)
     {
         case PitchMethod::autocorrelation:
-            return autocorrelationPitch (signal, fmin, fmax, frameLength, hopLength);
+            result = autocorrelationPitch (signal, fmin, fmax, frameLength, hopLength);
+            break;
         case PitchMethod::crossCorrelation:
-            return yin (signal, fmin, fmax, frameLength, hopLength, 0.1f, false);
+            result = yin (signal, fmin, fmax, frameLength, hopLength, 0.1f, false);
+            break;
         case PitchMethod::subharmonics:
-            return yin (signal, fmin, fmax, frameLength, hopLength, 0.1f, true);
+            result = yin (signal, fmin, fmax, frameLength, hopLength, 0.1f, true);
+            break;
         case PitchMethod::cepstrum:
-            return cepstrumPitch (signal, fmin, fmax, frameLength, hopLength);
+            result = cepstrumPitch (signal, fmin, fmax, frameLength, hopLength);
+            break;
     }
-    return {};
+
+    medianSmoothPitch (result);
+    return result;
 }
 } // namespace sv

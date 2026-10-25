@@ -59,6 +59,9 @@ private:
     int nextPlotX = 0, nextPlotY = 0;
     std::function<void()> refreshSpectrum; // re-computes the STFT spectrum at midPointSeconds
 
+    std::shared_ptr<const Signal> originalSignal;   // the analysis window's own signal
+    std::shared_ptr<const Signal> playbackSignal;   // what the player plays (span selections on filtered views swap it)
+
     // ---- controls ---------------------------------------------------------
     juce::Component paramPanel;
 
@@ -117,7 +120,7 @@ private:
 
     Plot& newPlot (juce::String title, juce::String xLabel, juce::String yLabel, bool timeAxis = false);
     void clearPlots();
-    void enableSpanSelection (Plot& plot);
+    void enableSpanSelection (Plot& plot, std::shared_ptr<const Signal> playSignal = {});
     bool stftParametersValid (const StftParams& params, int winLen);
     bool spectrogramSizeIsSafe (const StftParams& params, int winLen, int hop);
     juce::String formatTimestamp (double seconds) const;

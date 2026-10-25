@@ -52,11 +52,14 @@ public:
 
     /** Sets the spectrogram content. dbValues is row-major (numRows x numCols).
         The rows are mapped to pixel rows through the current y-axis mapping
-        (so log-frequency scales are handled correctly). */
+        (so log-frequency scales are handled correctly). When melAxis is true
+        the y coordinate stays Hz but is warped through the mel scale, so mel
+        bands are drawn equally spaced like librosa specshow(y_axis='mel'). */
     void setSpectrogram (const std::vector<float>& dbValues, int numRows, int numCols,
                          const std::vector<double>& timeEdges,
                          const std::vector<double>& freqEdges,
-                         double dbMin = -80.0, double dbMax = 0.0);
+                         double dbMin = -80.0, double dbMax = 0.0,
+                         bool melAxis = false);
 
     // ---- ranges & axis style ---------------------------------------------
     void setXRange (double xMin, double xMax);
@@ -111,6 +114,8 @@ public:
 
 private:
     void panX (double fractionOfWidth);
+    double yToFraction (double y) const;   // y (data units, Hz) -> [0,1] along the axis
+    double fractionToY (double t) const;   // inverse of yToFraction
 
 private:
     // content
@@ -125,6 +130,7 @@ private:
     std::vector<float> specDbValues;
     int specNumRows = 0, specNumCols = 0;
     std::vector<double> specTimeEdges, specFreqEdges;
+    bool specMelAxis = false;   // mel spectrogram: warp the y axis through the mel scale
     bool specDirty = false;
 
     // ranges (current = zoomed, home = reset)

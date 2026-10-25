@@ -1,6 +1,8 @@
 #include "Plot.h"
 #include "MagmaLut.h"
 
+#include "../Dsp/Spectrogram.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -58,7 +60,8 @@ void Plot::removeLine (size_t i)
 void Plot::setSpectrogram (const std::vector<float>& dbValues, int numRows, int numCols,
                            const std::vector<double>& timeEdges,
                            const std::vector<double>& freqEdges,
-                           double dbMin, double dbMax)
+                           double dbMin, double dbMax,
+                           bool melAxis)
 {
     specDbValues = dbValues;
     specNumRows = numRows;
@@ -67,6 +70,7 @@ void Plot::setSpectrogram (const std::vector<float>& dbValues, int numRows, int 
     specFreqEdges = freqEdges;
     specDbMin = dbMin;
     specDbMax = dbMax;
+    specMelAxis = melAxis;
     hasSpectrogram = true; // set before the deferred build in paint()
     specDirty = true;
     repaint();
@@ -159,10 +163,34 @@ double Plot::dataToPxX (double x) const
     return plotArea.getX() + t * plotArea.getWidth();
 }
 
+double Plot::yToFraction (double y) const
+{
+    if (yLog)
+        return mapLog (y, yMin, yMax);
+
+    // Mel spectrograms keep their data coordinates in Hz but are displayed on
+    // a mel-warped axis (equal spacing per mel band, like librosa's
+    // specshow(y_axis='mel')).
+    if (specMelAxis && hasSpectrogram)
+        return mapLinear (hzToMel (y), hzToMel (yMin), hzToMel (yMax));
+
+    return mapLinear (y, yMin, yMax);
+}
+
+double Plot::fractionToY (double t) const
+{
+    if (yLog)
+        return yMin * std::pow (yMax / yMin, t);
+
+    if (specMelAxis && hasSpectrogram)
+        return melToHz (hzToMel (yMin) + t * (hzToMel (yMax) - hzToMel (yMin)));
+
+    return yMin + t * (yMax - yMin);
+}
+
 double Plot::dataToPxY (double y) const
 {
-    const double t = yLog ? mapLog (y, yMin, yMax) : mapLinear (y, yMin, yMax);
-    return plotArea.getBottom() - t * plotArea.getHeight();
+    return plotArea.getBottom() - yToFraction (y) * plotArea.getHeight();
 }
 
 double Plot::pxToDataX (double x) const
@@ -176,9 +204,7 @@ double Plot::pxToDataX (double x) const
 double Plot::pxToDataY (double y) const
 {
     const double t = (plotArea.getBottom() - y) / plotArea.getHeight();
-    if (yLog)
-        return yMin * std::pow (yMax / yMin, t);
-    return yMin + t * (yMax - yMin);
+    return fractionToY (t);
 }
 
 void Plot::updatePlotArea()
@@ -224,6 +250,21 @@ void Plot::buildSpectrogramImage (const std::vector<float>& dbValues, int numRow
     const double visT = std::max (1e-12, vt1 - vt0);
     const double visF = std::max (1e-12, vf1 - vf0);
 
+    // Mel spectrograms warp the frequency axis through the mel scale: pre-warp
+    // the band edges once so each band lands on an equally spaced pixel row.
+    std::vector<double> melEdges;
+    double melVf0 = vf0, melVf1 = vf1;
+    if (specMelAxis)
+    {
+        melEdges.resize (freqEdges.size());
+        for (size_t i = 0; i < freqEdges.size(); ++i)
+            melEdges[i] = hzToMel (freqEdges[i]);
+        melVf0 = hzToMel (vf0);
+        melVf1 = hzToMel (vf1);
+    }
+
+    const double melVisF = std::max (1e-12, melVf1 - melVf0);
+
     const double scale = 1.0 / std::max (1e-12, dbMax - dbMin);
 
     // Per-pixel-column rendering:
@@ -258,10 +299,14 @@ void Plot::buildSpectrogramImage (const std::vector<float>& dbValues, int numRow
 
         for (int r = 0; r < numRows; ++r)
         {
-            const double fHi = freqEdges[static_cast<size_t> (r) + 1];
-            const double fLo = freqEdges[static_cast<size_t> (r)];
-            const double yHiF = h - (fHi - vf0) / visF * h;
-            const double yLoF = h - (fLo - vf0) / visF * h;
+            const double fHi = specMelAxis ? melEdges[static_cast<size_t> (r) + 1]
+                                           : freqEdges[static_cast<size_t> (r) + 1];
+            const double fLo = specMelAxis ? melEdges[static_cast<size_t> (r)]
+                                           : freqEdges[static_cast<size_t> (r)];
+            const double fracHi = specMelAxis ? (fHi - melVf0) / melVisF : (fHi - vf0) / visF;
+            const double fracLo = specMelAxis ? (fLo - melVf0) / melVisF : (fLo - vf0) / visF;
+            const double yHiF = h - fracHi * h;
+            const double yLoF = h - fracLo * h;
 
             const int pyLo = juce::jlimit (0, h - 1, static_cast<int> (std::floor (yHiF)));
             const int pyHi = juce::jlimit (0, h - 1, static_cast<int> (std::ceil (yLoF)) - 1);
@@ -427,7 +472,25 @@ void Plot::drawAxes (juce::Graphics& g)
     // Y ticks
     {
         const bool grid = ! hasSpectrogram;
-        const auto ticks = niceTicks (yMin, yMax, std::max (3, plotArea.getHeight() / 50), yLog);
+
+        // Mel spectrograms tick at mel band edges (evenly spaced visually),
+        // labelled with their Hz frequency - matching librosa's mel axis.
+        std::vector<double> ticks;
+        if (specMelAxis && hasSpectrogram && specFreqEdges.size() > 1)
+        {
+            const int maxTicks = std::max (3, plotArea.getHeight() / 50);
+            const size_t n = specFreqEdges.size();
+            const int stride = static_cast<int> (std::ceil (static_cast<double> (n) / maxTicks));
+            for (size_t i = 0; i < n; i += static_cast<size_t> (stride))
+                ticks.push_back (specFreqEdges[i]);
+            if (ticks.back() != specFreqEdges.back())
+                ticks.push_back (specFreqEdges.back());
+        }
+        else
+        {
+            ticks = niceTicks (yMin, yMax, std::max (3, plotArea.getHeight() / 50), yLog);
+        }
+
         for (double v : ticks)
         {
             const float py = static_cast<float> (dataToPxY (v));

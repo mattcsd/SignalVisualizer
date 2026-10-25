@@ -46,7 +46,12 @@ PitchResult autocorrelationPitch (const Signal& signal, double fmin, double fmax
 PitchResult cepstrumPitch (const Signal& signal, double fmin, double fmax,
                            int frameLength = 2048, int hopLength = 512);
 
-/** Dispatch helper for the UI (PitchMethod). */
+/** Dispatch helper for the UI (PitchMethod).
+
+    Applies the same 5-point median smoothing the original Python code used on
+    its YIN output (ControlMenu::calculate_pitch, scipy.ndimage.median_filter
+    with size=5), except that unvoiced frames are skipped instead of spreading
+    NaNs into neighbouring voiced frames. */
 PitchResult estimatePitch (const Signal& signal, PitchMethod method,
                            double fmin, double fmax,
                            int frameLength = 2048, int hopLength = 512);
