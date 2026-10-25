@@ -9,20 +9,26 @@ namespace
 {
 juce::File defaultLibraryDirectory()
 {
-    // Prefer a "library" folder next to the executable / project root.
+    // Prefer the project's Resources folder (walk up from the executable and
+    // the working directory; the .app inside build/ can be several levels
+    // below the project root).
     const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
 
-    auto candidates = {
-        exe.getParentDirectory().getChildFile ("library"),
-        exe.getParentDirectory().getParentDirectory().getChildFile ("library"),
-        juce::File::getCurrentWorkingDirectory().getChildFile ("library"),
-        juce::File::getCurrentWorkingDirectory().getParentDirectory().getChildFile ("library"),
-        juce::File::getCurrentWorkingDirectory().getParentDirectory().getParentDirectory().getChildFile ("library"),
+    auto firstResourcesDir = [] (juce::File dir) {
+        for (int up = 0; up < 8; ++up)
+        {
+            const auto candidate = dir.getChildFile ("Resources");
+            if (candidate.isDirectory())
+                return candidate;
+            dir = dir.getParentDirectory();
+        }
+        return juce::File();
     };
 
-    for (auto c : candidates)
-        if (c.isDirectory())
-            return c;
+    if (auto c = firstResourcesDir (exe.getParentDirectory()); c != juce::File())
+        return c;
+    if (auto c = firstResourcesDir (juce::File::getCurrentWorkingDirectory()); c != juce::File())
+        return c;
 
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory);
 }

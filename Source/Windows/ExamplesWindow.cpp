@@ -143,25 +143,25 @@ void ExamplesWindow::resized()
 
 void ExamplesWindow::findRecordingsDirectory()
 {
-    // library/recordings next to the executable or the project root.
+    // Resources/recordings next to the executable or the project root.
     const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
 
     juce::Array<juce::File> candidates;
-    for (int up = 0; up < 4; ++up)
+    for (int up = 0; up < 8; ++up)
     {
         auto dir = exe;
         for (int i = 0; i < up; ++i)
             dir = dir.getParentDirectory();
-        candidates.add (dir.getChildFile ("library").getChildFile ("recordings"));
+        candidates.add (dir.getChildFile ("Resources").getChildFile ("recordings"));
     }
 
     const auto cwd = juce::File::getCurrentWorkingDirectory();
-    for (int up = 0; up < 3; ++up)
+    for (int up = 0; up < 8; ++up)
     {
         auto dir = cwd;
         for (int i = 0; i < up; ++i)
             dir = dir.getParentDirectory();
-        candidates.add (dir.getChildFile ("library").getChildFile ("recordings"));
+        candidates.add (dir.getChildFile ("Resources").getChildFile ("recordings"));
     }
 
     for (auto c : candidates)
@@ -175,7 +175,7 @@ void ExamplesWindow::findRecordingsDirectory()
 
     if (recordingsDir == juce::File())
     {
-        statusLabel.setText ("Recordings directory not found (expected library/recordings next to the app).",
+        statusLabel.setText ("Recordings directory not found (expected Resources/recordings next to the app).",
                              juce::dontSendNotification);
         return;
     }
