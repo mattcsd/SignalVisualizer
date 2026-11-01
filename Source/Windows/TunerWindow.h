@@ -17,7 +17,8 @@ namespace sv
     matplotlib redraw at 50 FPS.
 */
 class TunerWindow final : public juce::DocumentWindow,
-                          private juce::Timer
+                          private juce::Timer,
+                          public juce::KeyListener
 {
 public:
     TunerWindow (AudioEngine& engine);
@@ -25,6 +26,7 @@ public:
 
     void closeButtonPressed() override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress& key, juce::Component* origin) override;
 
 private:
     static constexpr int chunkSize = 8192;
@@ -39,6 +41,12 @@ private:
     juce::ComboBox instrumentCombo;
     juce::Slider gainSlider;
     juce::Slider offsetSlider;
+    juce::Slider minFreqSlider;
+    juce::Slider maxFreqSlider;
+    juce::Label gainLabel;
+    juce::Label offsetLabel;
+    juce::Label minFreqLabel;
+    juce::Label maxFreqLabel;
     juce::ToggleButton linearFreqButton;
     juce::ToggleButton freezeButton;
     juce::TextButton resetButton;
@@ -46,6 +54,13 @@ private:
 
     std::vector<float> chunk;
     std::vector<float> frozenWave, frozenDb, frozenFreqs;
+
+    // Last-applied axis settings: the ranges are only pushed to the plot when
+    // they change, so the 50 Hz refresh does not keep resetting the user's
+    // zoom/pan on the spectrum.
+    bool lastLinearFreq = false;
+    double lastMinF = -1.0, lastMaxF = -1.0;
+    double lastOffsetValue = -999.0;
 
     struct Instrument
     {

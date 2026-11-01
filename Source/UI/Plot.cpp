@@ -26,6 +26,8 @@ void Plot::clear()
     hasSpectrogram = false;
     hasCursor = false;
     hasHighlight = false;
+    hasWindowRegion = false;
+    markerLabels.clear();
     repaint();
 }
 
@@ -144,6 +146,26 @@ void Plot::setHighlightRegion (double x0, double x1)
 void Plot::clearHighlight()
 {
     hasHighlight = false;
+    repaint();
+}
+
+void Plot::setWindowRegion (double x0, double x1)
+{
+    windowX0 = x0;
+    windowX1 = x1;
+    hasWindowRegion = true;
+    repaint();
+}
+
+void Plot::clearWindowRegion()
+{
+    hasWindowRegion = false;
+    repaint();
+}
+
+void Plot::setMarkerLabels (std::vector<MarkerLabel> labels)
+{
+    markerLabels = std::move (labels);
     repaint();
 }
 
@@ -656,6 +678,13 @@ void Plot::drawLineSeries (juce::Graphics& g)
 
             const float px = static_cast<float> (dataToPxX (dx[i]));
             const float py = static_cast<float> (dataToPxY (dy[i]));
+
+            // A finite data point can still map to an infinite pixel on a
+            // logarithmic axis (e.g. x = 0 Hz with a log x axis): skip it,
+            // otherwise the whole path fails to render.
+            if (! std::isfinite (px) || ! std::isfinite (py))
+                continue;
+
             if (! started)
             {
                 p.startNewSubPath (px, py);
@@ -684,6 +713,40 @@ void Plot::drawMarkers (juce::Graphics& g)
         g.setColour (juce::Colours::lightblue.withAlpha (0.35f));
         g.fillRect (juce::Rectangle<float> (std::min (x0, x1), static_cast<float> (plotArea.getY()),
                                            std::abs (x1 - x0), static_cast<float> (plotArea.getHeight())));
+    }
+
+    // The analysis-window extent: the faint green band shows which samples
+    // feed the spectrum (the original drew this as a light-blue axvspan).
+    if (hasWindowRegion)
+    {
+        const float x0 = static_cast<float> (dataToPxX (windowX0));
+        const float x1 = static_cast<float> (dataToPxX (windowX1));
+        g.setColour (juce::Colours::lightgreen.withAlpha (0.4f));
+        g.fillRect (juce::Rectangle<float> (std::min (x0, x1), static_cast<float> (plotArea.getY()),
+                                           std::abs (x1 - x0), static_cast<float> (plotArea.getHeight())));
+    }
+
+    // Marker labels (e.g. tuning note names): rotated text anchored at each
+    // label's data x position, near the top of the plot.
+    if (! markerLabels.empty())
+    {
+        g.setFont (juce::Font (juce::FontOptions (14.0f, juce::Font::bold)));
+        for (const auto& ml : markerLabels)
+        {
+            const float px = static_cast<float> (dataToPxX (ml.x));
+            if (! std::isfinite (px) || px < plotArea.getX() || px > plotArea.getRight())
+                continue;
+
+            const int ty = static_cast<int> (plotArea.getY() + 4.0 + ml.yOffset);
+
+            juce::Graphics::ScopedSaveState save (g);
+            g.addTransform (juce::AffineTransform::rotation (-0.45f, px,
+                                                            static_cast<float> (ty + 12.0f)));
+            g.setColour (ml.colour);
+            g.drawText (ml.text,
+                        juce::Rectangle<int> (static_cast<int> (px) - 60, ty, 120, 18),
+                        juce::Justification::centred, false);
+        }
     }
 
     if (hasCursor)
@@ -782,7 +845,26 @@ void Plot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDeta
     const double newWidth = (xMax - xMin) * zoomFactor;
     const double frac = (cx - xMin) / (xMax - xMin);
 
-    setXRange (cx - newWidth * frac, cx + newWidth * (1.0 - frac));
+    double x0 = cx - newWidth * frac;
+    double x1 = cx + newWidth * (1.0 - frac);
+
+    // Never zoom out beyond the home range: otherwise a logarithmic axis can
+    // cross zero and every data->pixel mapping becomes NaN (the plot visibly
+    // vanishes).
+    if (homeSet)
+    {
+        const double homeWidth = homeXMax - homeXMin;
+        if (newWidth >= homeWidth)
+        {
+            setXRange (homeXMin, homeXMax);
+            return;
+        }
+
+        x0 = juce::jlimit (homeXMin, homeXMax - newWidth, x0);
+        x1 = x0 + newWidth;
+    }
+
+    setXRange (x0, x1);
 }
 
 void Plot::panX (double fractionOfWidth)

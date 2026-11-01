@@ -79,6 +79,9 @@ Options: `-DSIGNALVIS_BUILD_TESTS=OFF`, `-DSIGNALVIS_BUILD_APP=OFF`.
 - Butterworth SOS filters with unnormalised `a0` and double precision
   (the original's high-order elliptic `lfilter` was numerically fragile;
   response evaluation at DC suffered catastrophic cancellation).
+- The Fourier Transform applies the selected window function (the original
+  used a windowless FFT, so equal-amplitude tones showed slightly different
+  peak heights depending on their distance from a bin centre).
 - Working implementations for all pitch methods (the original raised
   `NotImplementedError` for Subharmonics/Spinet).
 - Span selections are preserved when loading into the analysis window

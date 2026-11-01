@@ -38,6 +38,16 @@ public:
         bool envelope = true;
     };
 
+    /** A text label anchored at a data x position (drawn near the top of the
+        plot, rotated), e.g. instrument tuning note names. */
+    struct MarkerLabel
+    {
+        double x = 0.0;
+        juce::String text;
+        juce::Colour colour = juce::Colours::orange;
+        double yOffset = 0.0; // pixels down from the top of the plot area
+    };
+
     Plot();
 
     // ---- content ----------------------------------------------------------
@@ -79,6 +89,12 @@ public:
     void clearCursor();                              // removes the cursor line
     void setHighlightRegion (double x0, double x1);  // vertical span highlight
     void clearHighlight();
+    void setWindowRegion (double x0, double x1);     // analysis-window extent (grey band)
+    void clearWindowRegion();
+
+    /** Replaces the marker labels (drawn at the top of the plot, at their x
+        data position). */
+    void setMarkerLabels (std::vector<MarkerLabel> labels);
 
     void setSpanSelectionEnabled (bool enabled) { spanEnabled = enabled; }
 
@@ -143,6 +159,9 @@ private:
     bool hasCursor = false;
     double highlightX0 = 0.0, highlightX1 = 0.0;
     bool hasHighlight = false;
+    double windowX0 = 0.0, windowX1 = 0.0;
+    bool hasWindowRegion = false;
+    std::vector<MarkerLabel> markerLabels;
 
     bool homeSet = false; // whether the home ranges were set via setXRangesFor
 

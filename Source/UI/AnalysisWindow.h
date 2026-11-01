@@ -98,8 +98,6 @@ private:
     juce::TextButton filterResponseButton { "Show Filter Response" };
 
     juce::Label statusLabel;
-    juce::Slider positionSlider;
-    juce::Slider windowPositionSlider;
 
     // ---- helpers ----------------------------------------------------------
     void buildUi();

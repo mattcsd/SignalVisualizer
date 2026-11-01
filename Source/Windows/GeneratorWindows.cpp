@@ -1,6 +1,7 @@
 #include "GeneratorWindows.h"
 
 #include "../UI/AnalysisWindow.h"
+#include "../UI/ClosableDialogWindow.h"
 
 #include <algorithm>
 
@@ -456,7 +457,7 @@ void FreeAddWindow::relayoutPanel()
 
 void FreeAddWindow::showPiano()
 {
-    auto* dialog = new juce::DialogWindow ("Piano Keyboard", juce::Colours::lightgrey, true, true);
+    auto* dialog = new ClosableDialogWindow ("Piano Keyboard");
     auto* content = new juce::Component();
     content->setSize (820, 240);
 

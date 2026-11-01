@@ -8,6 +8,7 @@
 #include "../Dsp/Spectrogram.h"
 #include "../Dsp/Stft.h"
 #include "../Dsp/WindowFunctions.h"
+#include "ClosableDialogWindow.h"
 
 #include <algorithm>
 #include <cmath>
@@ -48,13 +49,16 @@ AnalysisWindow::AnalysisWindow (const juce::String& name, sv::Signal sig, AudioE
       engine (audioEngine)
 {
     setResizable (true, true);
-    setSize (430, 740);
     setUsingNativeTitleBar (true);
 
     midPointSeconds = signal.durationSeconds() / 2.0;
 
     buildUi();
     setContentNonOwned (&paramPanel, true);
+
+    // Size the window so the whole parameter panel is visible without
+    // scrolling (panel height + native title bar allowance).
+    setSize (430, paramPanel.getHeight() + 44);
 
     originalSignal = std::make_shared<const Signal> (signal);
     playbackSignal = originalSignal;
@@ -95,8 +99,6 @@ void AnalysisWindow::resized()
 //==============================================================================
 void AnalysisWindow::buildUi()
 {
-    paramPanel.setSize (430, 740);
-
     int y = 8;
 
     auto addLabel = [&] (const juce::String& text) {
@@ -108,28 +110,43 @@ void AnalysisWindow::buildUi()
         return l;
     };
 
+    // Category headings: larger and bold.
+    auto addGroupLabel = [&] (const juce::String& text) {
+        auto* l = new juce::Label ({}, text);
+        l->setBounds (8, y, 320, 24);
+        l->setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
+        paramPanel.addAndMakeVisible (l);
+        y += 28;
+        return l;
+    };
+
     // Method selector (defaults to "Spectrogram", matching the original app).
     addLabel ("Analysis method");
     methodSelector.addItemList (analysisMethods, 1);
     methodSelector.setSelectedItemIndex (3, juce::dontSendNotification); // Spectrogram
     methodSelector.setBounds (8, y, 324, 26);
-    methodSelector.onChange = [this] {
-        updateUiState (methodSelector.getText());
+
+    // Re-evaluates which controls belong to the current method / filter type /
+    // window type / toggles. Attached to every control whose value changes the
+    // enabled set (the method selector adds requestAnalysis on top).
+    const auto refreshUi = [this] { updateUiState (methodSelector.getText()); };
+
+    methodSelector.onChange = [this, refreshUi] {
+        refreshUi();
         requestAnalysis();
     };
     paramPanel.addAndMakeVisible (methodSelector);
-    y += 34;
+    y += 30;
 
     // Spectrogram group
-    auto* specLabel = addLabel ("Spectrogram parameters");
-    y -= 20; // compact: group heading shares row budget
+    addGroupLabel ("Spectrogram parameters");
 
     auto addCombo = [&] (juce::ComboBox& combo, const juce::StringArray& items, int defaultIdx = 0) {
         combo.addItemList (items, 1);
         combo.setSelectedItemIndex (defaultIdx);
         combo.setBounds (200, y, 132, 24);
         paramPanel.addAndMakeVisible (combo);
-        y += 28;
+        y += 24;
     };
 
     {
@@ -137,6 +154,7 @@ void AnalysisWindow::buildUi()
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
         addCombo (windowType, { "Bartlett", "Blackman", "Hamming", "Hanning", "Kaiser" }, 2);
+        windowType.onChange = refreshUi; // Kaiser enables the beta slider
     }
 
     {
@@ -149,7 +167,7 @@ void AnalysisWindow::buildUi()
         windowSizeSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         windowSizeSlider.setTextValueSuffix (" s");
         paramPanel.addAndMakeVisible (windowSizeSlider);
-        y += 28;
+        y += 26;
     }
 
     {
@@ -162,7 +180,7 @@ void AnalysisWindow::buildUi()
         overlapSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         overlapSlider.setTextValueSuffix (" s");
         paramPanel.addAndMakeVisible (overlapSlider);
-        y += 28;
+        y += 26;
     }
 
     {
@@ -184,7 +202,7 @@ void AnalysisWindow::buildUi()
         minFreqSlider.setBounds (200, y, 132, 24);
         minFreqSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         paramPanel.addAndMakeVisible (minFreqSlider);
-        y += 28;
+        y += 26;
     }
 
     {
@@ -196,7 +214,7 @@ void AnalysisWindow::buildUi()
         maxFreqSlider.setBounds (200, y, 132, 24);
         maxFreqSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         paramPanel.addAndMakeVisible (maxFreqSlider);
-        y += 28;
+        y += 26;
     }
 
     {
@@ -209,10 +227,11 @@ void AnalysisWindow::buildUi()
     showPitchToggle.setButtonText ("Show pitch");
     showPitchToggle.setBounds (8, y, 200, 22);
     paramPanel.addAndMakeVisible (showPitchToggle);
-    y += 28;
+    showPitchToggle.onStateChange = refreshUi; // enables the pitch controls
+    y += 24;
 
     // Pitch group
-    addLabel ("Pitch");
+    addGroupLabel ("Pitch");
     {
         auto* l = new juce::Label ({}, "Method");
         l->setBounds (8, y, 180, 24);
@@ -229,7 +248,7 @@ void AnalysisWindow::buildUi()
         minPitchSlider.setBounds (200, y, 132, 24);
         minPitchSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         paramPanel.addAndMakeVisible (minPitchSlider);
-        y += 28;
+        y += 26;
     }
 
     {
@@ -241,105 +260,101 @@ void AnalysisWindow::buildUi()
         maxPitchSlider.setBounds (200, y, 132, 24);
         maxPitchSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         paramPanel.addAndMakeVisible (maxPitchSlider);
-        y += 28;
+        y += 26;
     }
 
     // Filtering group
-    addLabel ("Filtering");
+    addGroupLabel ("Filtering");
     {
         auto* l = new juce::Label ({}, "Type");
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
         addCombo (filterType, { "Harmonic", "Lowpass", "Highpass", "Bandpass", "Bandstop" }, 0);
+        filterType.onChange = refreshUi; // enables the sliders belonging to the type
     }
 
-    auto addFilterSlider = [&] (juce::Slider& s, const juce::String& label, double lo, double hi, double value, double step = 1.0) {
-        auto* l = new juce::Label ({}, label);
-        l->setBounds (8, y, 180, 24);
-        paramPanel.addAndMakeVisible (l);
-        s.setRange (lo, hi, step);
-        s.setValue (value);
-        s.setBounds (200, y, 132, 24);
-        s.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
-        paramPanel.addAndMakeVisible (s);
-        y += 28;
+    // Filter sliders in two columns to keep the panel compact.
+    auto addFilterSliderPair = [&] (juce::Slider& s1, const juce::String& l1, double lo1, double hi1, double v1, double step1,
+                                    juce::Slider& s2, const juce::String& l2, double lo2, double hi2, double v2, double step2) {
+        auto* lab1 = new juce::Label ({}, l1);
+        lab1->setBounds (8, y, 84, 24);
+        paramPanel.addAndMakeVisible (lab1);
+        s1.setRange (lo1, hi1, step1);
+        s1.setValue (v1);
+        s1.setBounds (94, y, 94, 24);
+        s1.setTextBoxStyle (juce::Slider::TextBoxRight, false, 36, 20);
+        paramPanel.addAndMakeVisible (s1);
+
+        auto* lab2 = new juce::Label ({}, l2);
+        lab2->setBounds (200, y, 82, 24);
+        paramPanel.addAndMakeVisible (lab2);
+        s2.setRange (lo2, hi2, step2);
+        s2.setValue (v2);
+        s2.setBounds (284, y, 130, 24);
+        s2.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 20);
+        paramPanel.addAndMakeVisible (s2);
+        y += 26;
     };
 
-    addFilterSlider (fundMultSlider, "Fund. freq. mult.", 0.1, 16.0, 1.0, 0.1);
-    addFilterSlider (centerFreqSlider, "Center freq.", 20.0, 4000.0, 400.0, 1.0);
-    addFilterSlider (percentageSlider, "Percentage (%)", 0.5, 50.0, 10.0, 0.5);
-    addFilterSlider (fcutSlider, "Fcut", 20.0, 20000.0, 1000.0, 1.0);
-    addFilterSlider (fcut1Slider, "Fcut1", 20.0, 20000.0, 200.0, 1.0);
-    addFilterSlider (fcut2Slider, "Fcut2", 20.0, 20000.0, 600.0, 1.0);
+    addFilterSliderPair (fundMultSlider, "Fund. mult.", 0.1, 16.0, 1.0, 0.1,
+                         centerFreqSlider, "Center freq.", 20.0, 4000.0, 400.0, 1.0);
+    addFilterSliderPair (percentageSlider, "Percentage", 0.5, 50.0, 10.0, 0.5,
+                         fcutSlider, "Fcut", 20.0, 20000.0, 1000.0, 1.0);
+    addFilterSliderPair (fcut1Slider, "Fcut1", 20.0, 20000.0, 200.0, 1.0,
+                         fcut2Slider, "Fcut2", 20.0, 20000.0, 600.0, 1.0);
 
     filterSpectrogramView.setButtonText ("View spectrograms");
     filterSpectrogramView.setBounds (8, y, 200, 22);
     paramPanel.addAndMakeVisible (filterSpectrogramView);
-    y += 28;
+    filterSpectrogramView.onStateChange = refreshUi; // enables the STFT parameters for this view
+    y += 24;
 
-    // Kaiser beta (STE)
-    addFilterSlider (betaSlider, "Kaiser beta", 0.0, 50.0, 14.0, 0.5);
+    // Kaiser beta (STE / FT when Kaiser is selected)
+    {
+        auto* l = new juce::Label ({}, "Kaiser beta");
+        l->setBounds (8, y, 180, 24);
+        paramPanel.addAndMakeVisible (l);
+        betaSlider.setRange (0.0, 50.0, 0.5);
+        betaSlider.setValue (14.0);
+        betaSlider.setBounds (200, y, 132, 24);
+        betaSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
+        paramPanel.addAndMakeVisible (betaSlider);
+        y += 26;
+    }
 
     // Buttons
-    plotButton.setBounds (8, y + 6, 156, 30);
+    plotButton.setBounds (8, y + 4, 156, 30);
     paramPanel.addAndMakeVisible (plotButton);
     plotButton.onClick = [this] { requestAnalysis(); };
 
-    filterResponseButton.setBounds (172, y + 6, 160, 30);
+    filterResponseButton.setBounds (172, y + 4, 160, 30);
     paramPanel.addAndMakeVisible (filterResponseButton);
     filterResponseButton.onClick = [this] { showFilterResponse(); };
 
-    saveCsvButton.setBounds (8, y + 44, 156, 30);
+    saveCsvButton.setBounds (8, y + 40, 156, 30);
     paramPanel.addAndMakeVisible (saveCsvButton);
     saveCsvButton.onClick = [this] { saveToCsv(); };
 
-    helpButton.setBounds (172, y + 44, 160, 30);
+    helpButton.setBounds (172, y + 40, 160, 30);
     paramPanel.addAndMakeVisible (helpButton);
     helpButton.onClick = [this] { showHelp(); };
 
-    playButton.setBounds (8, y + 82, 156, 30);
+    playButton.setBounds (8, y + 76, 156, 30);
     paramPanel.addAndMakeVisible (playButton);
     playButton.onClick = [this] { playRequested(); };
 
-    stopButton.setBounds (172, y + 82, 160, 30);
+    stopButton.setBounds (172, y + 76, 160, 30);
     paramPanel.addAndMakeVisible (stopButton);
     stopButton.onClick = [this] { stopPlayback(); };
 
-    positionSlider.setBounds (8, y + 120, 324, 20);
-    positionSlider.setRange (0.0, std::max (0.001, signal.durationSeconds()), 0.001);
-    positionSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    positionSlider.onValueChange = [this] {
-        if (player.isPlaying())
-        {
-            player.playAt (positionSlider.getValue());
-            playbackStartPosSeconds = positionSlider.getValue();
-            playbackStartWallSeconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
-            lastAudioPos = -1.0;
-        }
-    };
-    paramPanel.addAndMakeVisible (positionSlider);
-
-    auto* windowPosLabel = new juce::Label ({}, "Analysis window position (s)");
-    windowPosLabel->setBounds (8, y + 142, 200, 16);
-    windowPosLabel->setFont (juce::Font (juce::FontOptions{}.withHeight (11.0f)));
-    paramPanel.addAndMakeVisible (windowPosLabel);
-
-    windowPositionSlider.setBounds (8, y + 160, 324, 20);
-    windowPositionSlider.setRange (0.0, std::max (0.001, signal.durationSeconds()), 0.001);
-    windowPositionSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 110, 20);
-    windowPositionSlider.setTooltip ("Analysis window position");
-    windowPositionSlider.onValueChange = [this] {
-        midPointSeconds = windowPositionSlider.getValue();
-        if (refreshSpectrum)
-            refreshSpectrum();
-    };
-    paramPanel.addAndMakeVisible (windowPositionSlider);
-
-    statusLabel.setBounds (8, y + 186, 324, 36);
+    statusLabel.setBounds (8, y + 112, 324, 36);
     statusLabel.setFont (juce::Font (juce::FontOptions{}.withHeight (11.0f)));
     statusLabel.setColour (juce::Label::textColourId, juce::Colours::darkgrey);
     statusLabel.setMinimumHorizontalScale (1.0f);
     paramPanel.addAndMakeVisible (statusLabel);
+
+    // The panel's natural height drives the window size (see the constructor).
+    paramPanel.setSize (430, y + 156);
 }
 
 //==============================================================================
@@ -358,9 +373,9 @@ void AnalysisWindow::updateUiState (juce::String method)
     const bool windowed = isStft || isSpect || isStftSpect || isSte || isCentroid
                           || (isFilter && filterSpectrogramView.getToggleState());
 
-    windowPositionSlider.setEnabled (isStft || isStftSpect || isCentroid);
-
-    windowType.setEnabled (windowed);
+    // The Fourier Transform also honours the window selection (windowing
+    // makes equal-amplitude tones show equal peak heights).
+    windowType.setEnabled (windowed || isFt);
     windowSizeSlider.setEnabled (! isFt && ! isPitch && ! isWave
                                  && (! isFilter || filterSpectrogramView.getToggleState()));
     overlapSlider.setEnabled (isSpect || isStftSpect || isCentroid || isSte
@@ -379,7 +394,7 @@ void AnalysisWindow::updateUiState (juce::String method)
     minPitchSlider.setEnabled (pitchOn);
     maxPitchSlider.setEnabled (pitchOn);
 
-    const bool kaiser = windowType.getText() == "Kaiser" && isSte;
+    const bool kaiser = windowType.getText() == "Kaiser" && (isSte || isFt);
     betaSlider.setEnabled (kaiser);
 
     filterType.setEnabled (isFilter);
@@ -430,6 +445,10 @@ void AnalysisWindow::requestAnalysis()
 
     const juce::String method = methodSelector.getText();
 
+    // Every (re)plot starts the movable analysis window at the middle of the
+    // signal; clicks on the plots move it from there.
+    midPointSeconds = signal.durationSeconds() / 2.0;
+
     if (method == "Waveform") showWaveform();
     else if (method == "Fourier Transform") showFourierTransform();
     else if (method == "Short Time Fourier Transform") showStft();
@@ -439,8 +458,6 @@ void AnalysisWindow::requestAnalysis()
     else if (method == "Pitch") showPitch();
     else if (method == "Spectral Centroid") showSpectralCentroid();
     else if (method == "Filtering") showFiltering();
-
-    statusLabel.setText ("Analysis: " + method, juce::dontSendNotification);
 }
 
 //==============================================================================
@@ -581,13 +598,27 @@ void AnalysisWindow::showFourierTransform()
     clearPlots();
 
     const size_t n = signal.samples.size();
+    if (n == 0)
+        return;
     const int fftSize = nextPowerOfTwo (static_cast<int> (n));
 
-    // The original used np.fft.fft(audio) / lenAudio with no zero padding; we
-    // pad to the next power of two and normalise by 1/fftSize (the same
-    // normalisation the STFT view uses), which only shifts the dB scale by a
-    // constant for a given signal length.
-    auto spectrum = oneSidedSpectrum (signal.samples.data(), fftSize, 1.0f / static_cast<float> (fftSize));
+    // Apply the selected window function. The original computed a windowless
+    // FFT, where a tone's displayed peak height depends on how far its
+    // frequency lies from a bin centre ("scalloping"), so two equal-amplitude
+    // tones (e.g. 440 + 880 Hz) showed slightly different peaks. Windowing
+    // makes the peaks equal, which is what a musician expects to see.
+    const auto params = currentStftParams();
+    const auto windowFn = makeWindow (params.windowType, n, params.kaiserBeta);
+    std::vector<float> windowed (n);
+    for (size_t i = 0; i < n; ++i)
+        windowed[i] = signal.samples[i] * windowFn[i];
+
+    // We zero-pad to the next power of two and normalise by 1/fftSize (the
+    // same normalisation the STFT view uses); the original normalised by
+    // 1/lenAudio without padding. realSpectrum zero-pads the input itself,
+    // so it never reads past the signal.
+    auto spectrum = realSpectrum (windowed.data(), static_cast<int> (n), fftSize,
+                                  1.0f / static_cast<float> (fftSize));
 
     std::vector<double> freqs (spectrum.magnitudes.size() - 1);
     std::vector<float> magDb (spectrum.magnitudes.size() - 1);
@@ -629,11 +660,18 @@ void AnalysisWindow::showStft()
 
     const auto window = makeWindow (params.windowType, static_cast<size_t> (winLen), params.kaiserBeta);
 
-    const auto updateSpectrum = [this, winLen, nfft, window, params] (Plot& p) {
+    // Sample range (clamped to the signal) covered by the analysis window at
+    // the current midpoint - used both by the spectrum and the grey band.
+    const auto currentFrameSamples = [this, winLen] {
         const int centre = juce::jlimit (0, static_cast<int> (signal.samples.size()) - 1,
                                          static_cast<int> (midPointSeconds * signal.sampleRate));
         const int start = std::max (0, centre - winLen / 2);
         const int end = std::min (static_cast<int> (signal.samples.size()), start + winLen);
+        return std::pair<int, int> { start, end };
+    };
+
+    const auto updateSpectrum = [this, winLen, nfft, window, params, currentFrameSamples] (Plot& p) {
+        const auto [start, end] = currentFrameSamples();
 
         std::vector<float> frame (static_cast<size_t> (nfft), 0.0f);
         int count = 0;
@@ -670,14 +708,24 @@ void AnalysisWindow::showStft()
         }
         p0.addLine (std::move (wave));
     }
+    p0.onHoverText = [] (double x, double y) {
+        return juce::String ("time = ") + juce::String (x, 2) + " s, amplitude = " + juce::String (y, 3);
+    };
     p0.onClick = [this] (double x, double) {
         midPointSeconds = juce::jlimit (0.0, signal.durationSeconds(), x);
-        windowPositionSlider.setValue (midPointSeconds, juce::dontSendNotification);
         if (refreshSpectrum)
             refreshSpectrum();
     };
     enableSpanSelection (p0);
     p0.setCursor (midPointSeconds);
+
+    // Grey band over the samples the spectrum window covers.
+    const auto updateWindowRegion = [this, currentFrameSamples, wavePlot = &p0] {
+        const auto [start, end] = currentFrameSamples();
+        wavePlot->setWindowRegion (static_cast<double> (start) / signal.sampleRate,
+                                   static_cast<double> (end) / signal.sampleRate);
+    };
+    updateWindowRegion();
 
     // Spectrum window.
     auto& p1 = newPlot ("Frequency Spectrum at Selected Window", "Frequency (Hz)", "Magnitude (dB)");
@@ -688,12 +736,16 @@ void AnalysisWindow::showStft()
     p1.addLine ({});
 
     Plot* spectrumPlot = &p1;
-    refreshSpectrum = [this, updateSpectrum, spectrumPlot] {
+    refreshSpectrum = [this, updateSpectrum, spectrumPlot, updateWindowRegion] {
         for (auto* plot : timePlots)
             plot->setCursor (midPointSeconds); // keep the waveform cursor on the window
+        updateWindowRegion();
         updateSpectrum (*spectrumPlot);
     };
     updateSpectrum (p1);
+    p1.onHoverText = [] (double x, double y) {
+        return juce::String ("freq = ") + formatFreq (x) + ", magnitude = " + formatDb (y);
+    };
 }
 
 void AnalysisWindow::showSpectrogram (bool withStft)
@@ -767,6 +819,9 @@ void AnalysisWindow::showSpectrogram (bool withStft)
                 curve.y.push_back (pitch.f0Hz[i]);
             }
         pPitch.addLine (std::move (curve));
+        pPitch.onHoverText = [] (double x, double y) {
+            return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
+        };
     }
 
     // STFT panel (window analysis) when requested.
@@ -779,6 +834,17 @@ void AnalysisWindow::showSpectrogram (bool withStft)
         p2.setXRangesFor (std::max (20.0, minF), maxF);
         p2.setYRangesFor (-160.0, 0.0);
         p2.addLine ({});
+
+        const auto updateWindowRegion = [this, winLen, &p1] {
+            const int centre = juce::jlimit (0, static_cast<int> (signal.samples.size()) - 1,
+                                             static_cast<int> (midPointSeconds * signal.sampleRate));
+            const int start = std::max (0, centre - winLen / 2);
+            const int end = std::min (static_cast<int> (signal.samples.size()), start + winLen);
+            // Grey band over the spectrogram showing which time span the
+            // spectrum window covers.
+            p1.setWindowRegion (static_cast<double> (start) / signal.sampleRate,
+                                static_cast<double> (end) / signal.sampleRate);
+        };
 
         const auto updateSpectrum = [this, winLen, params, window] (Plot& plot) {
             const int centre = juce::jlimit (0, static_cast<int> (signal.samples.size()) - 1,
@@ -804,19 +870,26 @@ void AnalysisWindow::showSpectrogram (bool withStft)
         };
 
         p1.setCursor (midPointSeconds);
+        updateWindowRegion();
         Plot* spectrumPlotPtr = &p2;
 
         // Click the spectrogram to move the analysis window.
-        p1.onClick = [this, updateSpectrum, spectrumPlotPtr] (double x, double) {
+        p1.onClick = [this, updateSpectrum, updateWindowRegion, spectrumPlotPtr] (double x, double) {
             midPointSeconds = juce::jlimit (0.0, signal.durationSeconds(), x);
-            windowPositionSlider.setValue (midPointSeconds, juce::dontSendNotification);
             for (auto* plot : timePlots)
                 plot->setCursor (midPointSeconds);
+            updateWindowRegion();
             updateSpectrum (*spectrumPlotPtr);
         };
 
-        refreshSpectrum = [this, updateSpectrum, spectrumPlotPtr] { updateSpectrum (*spectrumPlotPtr); };
+        refreshSpectrum = [this, updateSpectrum, updateWindowRegion, spectrumPlotPtr] {
+            updateWindowRegion();
+            updateSpectrum (*spectrumPlotPtr);
+        };
         updateSpectrum (p2);
+        p2.onHoverText = [] (double x, double y) {
+            return juce::String ("freq = ") + formatFreq (x) + ", magnitude = " + formatDb (y);
+        };
     }
 }
 
@@ -866,6 +939,9 @@ void AnalysisWindow::showEnergy()
                 curve.y.push_back (pitch.f0Hz[i]);
             }
         p2.addLine (std::move (curve));
+        p2.onHoverText = [] (double x, double y) {
+            return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
+        };
     }
 
     p1.onHoverText = [] (double x, double y) {
@@ -924,10 +1000,53 @@ void AnalysisWindow::showSpectralCentroid()
     p1.setYRangesFor (0.0, 1.0);
     p1.addLine ({});
     p1.addLine ({});
+    p1.onHoverText = [] (double x, double y) {
+        return juce::String ("freq = ") + formatFreq (x) + ", power = " + juce::String (y, 5);
+    };
 
     Plot* psdPlot = &p1;
 
-    const auto updateCentroid = [this, winLen, window, psdPlot] {
+    // Spectrogram + centroid curve (created before the update lambda so the
+    // analysis-window band can be drawn on it).
+    if (! spectrogramSizeIsSafe (params, winLen, hop))
+        return;
+
+    SpectrogramResult spec;
+    if (drawStyle.getText() == "Mel")
+        spec = spectrogramMel (signal, params, winLen, hop);
+    else
+        spec = spectrogramLinear (signal, params, winLen, hop);
+
+    auto& p2 = newPlot ("Spectrogram", "Time (s)", "Frequency (Hz)", true);
+    p2.setXRangesFor (0.0, spec.timeEdges.empty() ? 1.0 : spec.timeEdges.back());
+    const double minF = std::max (0.0, params.minFrequencyHz);
+    const double maxF = std::min (params.maxFrequencyHz, signal.sampleRate / 2.0);
+    p2.setYRangesFor (minF, maxF);
+    p2.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames, spec.timeEdges, spec.freqEdges, -80.0, 0.0, spec.mel);
+
+    // Click the spectrogram to move the centroid window; drag to select a span.
+    enableSpanSelection (p2);
+    p2.onClick = [this] (double x, double) {
+        midPointSeconds = juce::jlimit (0.0, signal.durationSeconds(), x);
+        if (refreshSpectrum)
+            refreshSpectrum();
+    };
+    p2.onHoverText = [] (double x, double y) {
+        return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
+    };
+
+    auto centroidCurve = spectralCentroidCurve (signal, winLen, hop);
+    Plot::LineSeries curve;
+    curve.colour = juce::Colours::white;
+    curve.width = 1.5f;
+    for (size_t i = 0; i < centroidCurve.size(); ++i)
+    {
+        curve.x.push_back (static_cast<double> (i) * hop / signal.sampleRate);
+        curve.y.push_back (centroidCurve[i]);
+    }
+    p2.addLine (std::move (curve));
+
+    const auto updateCentroid = [this, winLen, window, psdPlot, &p2] {
         const int centreSample = static_cast<int> (midPointSeconds * signal.sampleRate);
         const int start = std::max (0, centreSample - winLen / 2);
         const int end = std::min (static_cast<int> (signal.samples.size()), start + winLen);
@@ -956,47 +1075,14 @@ void AnalysisWindow::showSpectralCentroid()
         marker.x = { centroid, centroid };
         marker.y = { 0.0, 1.0 };
         psdPlot->setLine (1, std::move (marker));
+
+        // Grey band over the spectrogram showing the centroid window extent.
+        p2.setWindowRegion (static_cast<double> (start) / signal.sampleRate,
+                            static_cast<double> (end) / signal.sampleRate);
     };
 
     updateCentroid();
     refreshSpectrum = updateCentroid;
-
-    // Spectrogram + centroid curve
-    if (! spectrogramSizeIsSafe (params, winLen, hop))
-        return;
-
-    SpectrogramResult spec;
-    if (drawStyle.getText() == "Mel")
-        spec = spectrogramMel (signal, params, winLen, hop);
-    else
-        spec = spectrogramLinear (signal, params, winLen, hop);
-
-    auto& p2 = newPlot ("Spectrogram", "Time (s)", "Frequency (Hz)", true);
-    p2.setXRangesFor (0.0, spec.timeEdges.empty() ? 1.0 : spec.timeEdges.back());
-    const double minF = std::max (0.0, params.minFrequencyHz);
-    const double maxF = std::min (params.maxFrequencyHz, signal.sampleRate / 2.0);
-    p2.setYRangesFor (minF, maxF);
-    p2.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames, spec.timeEdges, spec.freqEdges, -80.0, 0.0, spec.mel);
-
-    // Click the spectrogram to move the centroid window; drag to select a span.
-    enableSpanSelection (p2);
-    p2.onClick = [this] (double x, double) {
-        midPointSeconds = juce::jlimit (0.0, signal.durationSeconds(), x);
-        windowPositionSlider.setValue (midPointSeconds, juce::dontSendNotification);
-        if (refreshSpectrum)
-            refreshSpectrum();
-    };
-
-    auto centroidCurve = spectralCentroidCurve (signal, winLen, hop);
-    Plot::LineSeries curve;
-    curve.colour = juce::Colours::white;
-    curve.width = 1.5f;
-    for (size_t i = 0; i < centroidCurve.size(); ++i)
-    {
-        curve.x.push_back (static_cast<double> (i) * hop / signal.sampleRate);
-        curve.y.push_back (centroidCurve[i]);
-    }
-    p2.addLine (std::move (curve));
 }
 
 void AnalysisWindow::showFiltering()
@@ -1038,6 +1124,9 @@ void AnalysisWindow::showFiltering()
         orig.x = time;
         orig.y.assign (signal.samples.begin(), signal.samples.end());
         p0.addLine (std::move (orig));
+        p0.onHoverText = [] (double x, double y) {
+            return juce::String ("time = ") + juce::String (x, 2) + " s, amplitude = " + juce::String (y, 3);
+        };
         enableSpanSelection (p0);
 
         // Spans on the filtered waveform play the filtered signal (as in the
@@ -1051,6 +1140,9 @@ void AnalysisWindow::showFiltering()
         filt.y.assign (filtered.begin(), filtered.end());
         filt.colour = juce::Colours::darkred;
         p1.addLine (std::move (filt));
+        p1.onHoverText = [] (double x, double y) {
+            return juce::String ("time = ") + juce::String (x, 2) + " s, amplitude = " + juce::String (y, 3);
+        };
         enableSpanSelection (p1, std::move (filteredShared));
     }
     else
@@ -1107,6 +1199,9 @@ void AnalysisWindow::showFiltering()
                            specOrig.timeEdges, specOrig.freqEdges, -80.0, 0.0, specOrig.mel);
         if (showPitchToggle.getToggleState())
             p0.addLine (pitchCurve (signal, juce::Colours::lime));
+        p0.onHoverText = [] (double x, double y) {
+            return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
+        };
         enableSpanSelection (p0);
 
         auto& p1 = newPlot ("Filtered Signal Spectrogram (" + type + ")", "Time (s)", "Frequency (Hz)", true);
@@ -1116,6 +1211,9 @@ void AnalysisWindow::showFiltering()
                            specFilt.timeEdges, specFilt.freqEdges, -80.0, 0.0, specFilt.mel);
         if (showPitchToggle.getToggleState())
             p1.addLine (pitchCurve (filteredSignal, juce::Colours::cyan));
+        p1.onHoverText = [] (double x, double y) {
+            return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
+        };
         enableSpanSelection (p1, filteredShared);
     }
 }
@@ -1141,8 +1239,7 @@ void AnalysisWindow::showFilterResponse()
     auto sections = designFilter (fp, signal.sampleRate);
     const SosFilter filter (std::move (sections));
 
-    auto* dialog = new juce::DialogWindow ("Filter Frequency Response (" + type + ")",
-                                           juce::Colours::lightgrey, true, true);
+    auto* dialog = new ClosableDialogWindow ("Filter Frequency Response (" + type + ")");
     auto* content = new ResizableContent();
     content->setSize (900, 620);
 
@@ -1183,11 +1280,15 @@ void AnalysisWindow::showFilterResponse()
     magPlot->setXLog (true);
     magPlot->setXRangesFor (f0, f1);
     magPlot->setYRangesFor (-80.0, 5.0);
+    magPlot->onHoverText = [] (double x, double y) {
+        return juce::String ("freq = ") + formatFreq (x) + ", amplitude = " + formatDb (y);
+    };
     {
         Plot::LineSeries s;
         s.x = freqs;
         s.y = magDb;
         s.colour = juce::Colours::darkblue;
+        s.envelope = false; // draw the response curve, not a min/max band
         magPlot->addLine (std::move (s));
     }
 
@@ -1195,11 +1296,15 @@ void AnalysisWindow::showFilterResponse()
     phasePlot->setAxisLabels ("Frequency (Hz)", "Phase (radians)");
     phasePlot->setXLog (true);
     phasePlot->setXRangesFor (f0, f1);
+    phasePlot->onHoverText = [] (double x, double y) {
+        return juce::String ("freq = ") + formatFreq (x) + ", phase = " + juce::String (y, 2) + " rad";
+    };
     {
         Plot::LineSeries s;
         s.x = freqs;
         s.y = phase;
         s.colour = juce::Colours::darkgreen;
+        s.envelope = false; // draw the response curve, not a min/max band
         phasePlot->addLine (std::move (s));
     }
 
@@ -1231,10 +1336,9 @@ void AnalysisWindow::playRequested()
 {
     player.setSignal (playbackSignal);
 
-    if (! hasSpan)
-        player.playAt (positionSlider.getValue());
-    else
-        player.playAt (spanStartSeconds);
+    // Without a position slider, Play starts at the beginning of the signal
+    // (or of the selected span).
+    player.playAt (hasSpan ? spanStartSeconds : 0.0);
 
     if (! player.isPlaying())
         return;
@@ -1246,7 +1350,7 @@ void AnalysisWindow::playRequested()
     }
 
     playbackStartWallSeconds = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    playbackStartPosSeconds = hasSpan ? spanStartSeconds : positionSlider.getValue();
+    playbackStartPosSeconds = hasSpan ? spanStartSeconds : 0.0;
     lastAudioPos = -1.0;
     startTimerHz (30);
 }
@@ -1297,8 +1401,6 @@ void AnalysisWindow::timerCallback()
     pos = juce::jmin (pos, signal.durationSeconds());
     if (hasSpan)
         pos = juce::jmin (pos, spanEndSeconds);
-
-    positionSlider.setValue (pos, juce::dontSendNotification);
 
     for (auto* plot : timePlots)
         plot->setCursor (pos);
@@ -1351,7 +1453,7 @@ void AnalysisWindow::showHelp()
                                             "Analysis window",
                                             "Choose an analysis method, adjust its parameters and press Plot.\n\n"
                                             "Waveform: the signal in the time domain.\n"
-                                            "Fourier Transform: magnitude spectrum (dB) of the whole signal.\n"
+                                            "Fourier Transform: windowed magnitude spectrum (dB) of the whole signal.\n"
                                             "STFT: spectrum of a windowed segment; click the waveform to move the window.\n"
                                             "Spectrogram: time-frequency representation (linear or mel).\n"
                                             "Short-Time Energy: windowed RMS energy curve, optionally with pitch.\n"

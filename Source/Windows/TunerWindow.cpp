@@ -5,6 +5,23 @@
 
 namespace sv
 {
+namespace
+{
+/** Colour of tuning marker i (matches the free-addition harmonic palette). */
+juce::Colour markerColourFor (int index)
+{
+    static const juce::Colour palette[] = {
+        juce::Colour (0xffd62728), // red
+        juce::Colour (0xff2ca02c), // green
+        juce::Colour (0xffff7f0e), // orange
+        juce::Colour (0xff9467bd), // purple
+        juce::Colour (0xff17becf), // cyan
+        juce::Colour (0xffe377c2), // pink
+    };
+    return palette[static_cast<size_t> (index) % 6];
+}
+} // namespace
+
 TunerWindow::TunerWindow (AudioEngine& audioEngine)
     : juce::DocumentWindow ("Live STFT (Tuner)", juce::Colour (0xff2c3e50), juce::DocumentWindow::allButtons, false),
       engine (audioEngine)
@@ -28,10 +45,25 @@ TunerWindow::TunerWindow (AudioEngine& audioEngine)
     content.addAndMakeVisible (instrumentCombo);
     content.addAndMakeVisible (gainSlider);
     content.addAndMakeVisible (offsetSlider);
+    content.addAndMakeVisible (minFreqSlider);
+    content.addAndMakeVisible (maxFreqSlider);
+    content.addAndMakeVisible (gainLabel);
+    content.addAndMakeVisible (offsetLabel);
+    content.addAndMakeVisible (minFreqLabel);
+    content.addAndMakeVisible (maxFreqLabel);
     content.addAndMakeVisible (linearFreqButton);
     content.addAndMakeVisible (freezeButton);
     content.addAndMakeVisible (resetButton);
     content.addAndMakeVisible (statusLabel);
+
+    gainLabel.setText ("Gain", juce::dontSendNotification);
+    gainLabel.setJustificationType (juce::Justification::centredRight);
+    offsetLabel.setText ("Offset", juce::dontSendNotification);
+    offsetLabel.setJustificationType (juce::Justification::centredRight);
+    minFreqLabel.setText ("Min freq", juce::dontSendNotification);
+    minFreqLabel.setJustificationType (juce::Justification::centredRight);
+    maxFreqLabel.setText ("Max freq", juce::dontSendNotification);
+    maxFreqLabel.setJustificationType (juce::Justification::centredRight);
 
     instrumentCombo.addItem ("-- Select Instrument --", 1);
     for (const auto& inst : instruments)
@@ -41,23 +73,45 @@ TunerWindow::TunerWindow (AudioEngine& audioEngine)
     gainSlider.setRange (10.0, 120.0, 1.0);
     gainSlider.setValue (60.0);
     gainSlider.setTextValueSuffix (" dB");
+    gainSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
     gainSlider.setTitle ("Gain");
+    gainSlider.onValueChange = [this] { updateSpectrum(); };
 
     offsetSlider.setRange (-40.0, 40.0, 1.0);
     offsetSlider.setValue (0.0);
     offsetSlider.setTextValueSuffix (" dB");
+    offsetSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
     offsetSlider.setTitle ("Offset");
+    offsetSlider.onValueChange = [this] { updateSpectrum(); };
+
+    minFreqSlider.setRange (0.0, 20000.0, 10.0);
+    minFreqSlider.setValue (20.0);
+    minFreqSlider.setTextValueSuffix (" Hz");
+    minFreqSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
+    minFreqSlider.setTitle ("Minimum frequency");
+    minFreqSlider.onValueChange = [this] { updateSpectrum(); };
+
+    maxFreqSlider.setRange (100.0, 22050.0, 10.0);
+    maxFreqSlider.setValue (20000.0);
+    maxFreqSlider.setTextValueSuffix (" Hz");
+    maxFreqSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
+    maxFreqSlider.setTitle ("Maximum frequency");
+    maxFreqSlider.onValueChange = [this] { updateSpectrum(); };
 
     linearFreqButton.setButtonText ("Linear Frequency");
-    freezeButton.setButtonText ("Freeze Plots");
+    linearFreqButton.onClick = [this] { updateSpectrum(); };
+    freezeButton.setButtonText ("Freeze Plots (Space)");
     freezeButton.onClick = [this] {
-        freezeButton.setButtonText (freezeButton.getToggleState() ? "Unfreeze Display" : "Freeze Plots");
+        freezeButton.setButtonText (freezeButton.getToggleState() ? "Unfreeze Display (Space)" : "Freeze Plots (Space)");
     };
     resetButton.setButtonText ("Reset Values");
     resetButton.onClick = [this] {
         gainSlider.setValue (60.0);
         offsetSlider.setValue (0.0);
+        minFreqSlider.setValue (20.0);
+        maxFreqSlider.setValue (20000.0);
         linearFreqButton.setToggleState (false, juce::dontSendNotification);
+        updateSpectrum(); // the slider callbacks above fire before this replot
     };
 
     waveformPlot.setTitle ("Time Domain - Microphone Input");
@@ -66,6 +120,9 @@ TunerWindow::TunerWindow (AudioEngine& audioEngine)
     waveformPlot.setYRangesFor (-1.0, 1.0);
     waveformPlot.addLine ({});
     waveformPlot.setSpanSelectionEnabled (false);
+    waveformPlot.onHoverText = [] (double x, double y) {
+        return juce::String ("time = ") + juce::String (x, 2) + " s, amplitude = " + juce::String (y, 3);
+    };
 
     spectrumPlot.setTitle ("Frequency Domain - FFT Analysis");
     spectrumPlot.setAxisLabels ("Frequency (Hz)", "Magnitude (dB)");
@@ -74,11 +131,17 @@ TunerWindow::TunerWindow (AudioEngine& audioEngine)
     spectrumPlot.setYRangesFor (-60.0, 0.0);
     spectrumPlot.addLine ({});
     spectrumPlot.setSpanSelectionEnabled (false);
+    spectrumPlot.onHoverText = [] (double x, double y) {
+        return juce::String ("freq = ") + juce::String (x, 0) + " Hz, magnitude = " + juce::String (y, 1) + " dB";
+    };
 
     statusLabel.setColour (juce::Label::textColourId, juce::Colours::darkgrey);
     statusLabel.setJustificationType (juce::Justification::centred);
 
     setContentNonOwned (&content, true);
+
+    // Space toggles the freeze, from anywhere in the window.
+    addKeyListener (this);
 
     populateDevices();
     updateMarkers();
@@ -100,20 +163,49 @@ void TunerWindow::closeButtonPressed()
     delete this;
 }
 
+bool TunerWindow::keyPressed (const juce::KeyPress& key, juce::Component* origin)
+{
+    if (key == juce::KeyPress::spaceKey)
+    {
+        // Leave the space bar alone while text is being typed or a button
+        // already owns the key (it handles its own space).
+        if (dynamic_cast<juce::TextEditor*> (origin) != nullptr
+            || dynamic_cast<juce::TextButton*> (origin) != nullptr)
+            return false;
+
+        freezeButton.triggerClick();
+        return true;
+    }
+
+    return false;
+}
+
 void TunerWindow::resized()
 {
     content.setBounds (getLocalBounds());
     auto area = content.getLocalBounds().reduced (8);
-    auto controls = area.removeFromBottom (36);
 
-    deviceCombo.setBounds (controls.removeFromLeft (240));
-    instrumentCombo.setBounds (controls.removeFromLeft (200));
-    resetButton.setBounds (controls.removeFromRight (110));
-    freezeButton.setBounds (controls.removeFromRight (110));
-    linearFreqButton.setBounds (controls.removeFromRight (130));
-    gainSlider.setBounds (controls.removeFromRight (130));
-    offsetSlider.setBounds (controls.removeFromRight (130));
-    statusLabel.setBounds (controls);
+    // Two control rows: selection/buttons on top, sliders + status below.
+    auto bottom = area.removeFromBottom (68);
+    auto sliderRow = bottom.removeFromBottom (32);
+
+    auto row1 = bottom;
+    deviceCombo.setBounds (row1.removeFromLeft (240));
+    instrumentCombo.setBounds (row1.removeFromLeft (200));
+    resetButton.setBounds (row1.removeFromRight (110));
+    freezeButton.setBounds (row1.removeFromRight (110));
+    linearFreqButton.setBounds (row1.removeFromRight (130));
+
+    auto row2 = sliderRow.reduced (0, 2);
+    gainLabel.setBounds (row2.removeFromLeft (48));
+    gainSlider.setBounds (row2.removeFromLeft (140));
+    offsetLabel.setBounds (row2.removeFromLeft (52));
+    offsetSlider.setBounds (row2.removeFromLeft (140));
+    minFreqLabel.setBounds (row2.removeFromLeft (52));
+    minFreqSlider.setBounds (row2.removeFromLeft (130));
+    maxFreqLabel.setBounds (row2.removeFromLeft (52));
+    maxFreqSlider.setBounds (row2.removeFromLeft (130));
+    statusLabel.setBounds (row2);
 
     waveformPlot.setBounds (area.removeFromTop (area.getHeight() / 2));
     spectrumPlot.setBounds (area);
@@ -165,6 +257,7 @@ void TunerWindow::updateMarkers()
     // Markers live in series 1..N; series 0 is the live spectrum.
     while (spectrumPlot.numLines() > 1)
         spectrumPlot.removeLine (spectrumPlot.numLines() - 1);
+    spectrumPlot.setMarkerLabels ({});
 
     const juce::String name = instrumentCombo.getText();
     for (const auto& inst : instruments)
@@ -172,23 +265,29 @@ void TunerWindow::updateMarkers()
         if (name != juce::String (inst.name))
             continue;
 
+        std::vector<Plot::MarkerLabel> labels;
         for (size_t i = 0; i < inst.frequencies.size(); ++i)
         {
             const float f = inst.frequencies[i];
+            const juce::Colour colour = markerColourFor (static_cast<int> (i));
+
             Plot::LineSeries marker;
             marker.x = { static_cast<double> (f), static_cast<double> (f) };
             marker.y = { -100.0, 20.0 };
-            marker.colour = juce::Colours::orange;
+            marker.colour = colour;
             marker.width = 1.2f;
             spectrumPlot.addLine (std::move (marker));
 
-            // Frequency label is drawn as a line title - keep names via status.
+            // Readable note name + frequency beside the marker line; staggered
+            // heights keep adjacent labels from crossing.
+            Plot::MarkerLabel label;
+            label.x = static_cast<double> (f);
+            label.text = inst.labels[static_cast<size_t> (i)] + " (" + juce::String (f, 1) + " Hz)";
+            label.colour = colour;
+            label.yOffset = static_cast<double> ((i % 3) * 18);
+            labels.push_back (std::move (label));
         }
-        juce::StringArray labels;
-        for (const auto& l : inst.labels)
-            labels.add (l);
-        statusLabel.setText ("Tuning markers: " + labels.joinIntoString (", "),
-                             juce::dontSendNotification);
+        spectrumPlot.setMarkerLabels (std::move (labels));
         break;
     }
 }
@@ -207,9 +306,17 @@ void TunerWindow::timerCallback()
 
 void TunerWindow::updateSpectrum()
 {
+    if (chunk.empty())
+        return;
+
     const double fs = engine.getDeviceManager().getCurrentAudioDevice() != nullptr
                           ? engine.getDeviceManager().getCurrentAudioDevice()->getCurrentSampleRate()
                           : 44100.0;
+
+    double minF = minFreqSlider.getValue();
+    double maxF = maxFreqSlider.getValue();
+    if (maxF <= minF)
+        maxF = minF + 100.0; // keep a usable range when the sliders cross
 
     const double zoomFactor = gainSlider.getValue() / 60.0;
     const auto window = makeWindow (WindowType::hanning, chunk.size());
@@ -260,26 +367,34 @@ void TunerWindow::updateSpectrum()
         spec.envelope = false;
         for (size_t k = 0; k < freqs.size(); ++k)
         {
-            if (freqs[k] < 20.0f || freqs[k] > 20000.0f)
+            if (freqs[k] < minF || freqs[k] > maxF)
                 continue;
             spec.x.push_back (freqs[k]);
             spec.y.push_back (smoothed[k]);
         }
         spectrumPlot.setLine (0, std::move (spec));
 
-        if (linearFreqButton.getToggleState())
+        // Only touch the axis ranges when they actually change: pushing them on
+        // every 50 Hz refresh used to reset the user's zoom/pan constantly
+        // (the waveform plot keeps its zoom because its ranges are never
+        // refreshed by the timer).
+        const bool linear = linearFreqButton.getToggleState();
+        if (linear != lastLinearFreq || minF != lastMinF || maxF != lastMaxF)
         {
-            spectrumPlot.setXLog (false);
-            spectrumPlot.setXRangesFor (0.0, fs / 2.0);
-        }
-        else
-        {
-            spectrumPlot.setXLog (true);
-            spectrumPlot.setXRangesFor (20.0, 20000.0);
+            spectrumPlot.setXLog (! linear);
+            spectrumPlot.setXRangesFor (linear ? minF : std::max (1.0, minF), maxF);
+            lastLinearFreq = linear;
+            lastMinF = minF;
+            lastMaxF = maxF;
         }
 
-        spectrumPlot.setYRangesFor (-60.0 - std::abs (offsetSlider.getValue()) * 0.5,
-                                    0.0 + std::abs (offsetSlider.getValue()) * 0.5);
+        const double offsetValue = offsetSlider.getValue();
+        if (offsetValue != lastOffsetValue)
+        {
+            spectrumPlot.setYRangesFor (-60.0 - std::abs (offsetValue) * 0.5,
+                                        0.0 + std::abs (offsetValue) * 0.5);
+            lastOffsetValue = offsetValue;
+        }
     }
 
     // Ensure marker lines exist when redrawing (they were cleared by setLine(0)?)
