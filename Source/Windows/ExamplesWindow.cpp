@@ -3,6 +3,7 @@
 #include "../Dsp/FftEngine.h"
 #include "../Dsp/Spectrogram.h"
 #include "../Dsp/WindowFunctions.h"
+#include "../UI/ClosableDialogWindow.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -27,10 +28,13 @@ ExamplesWindow::ExamplesWindow (AudioEngine& audioEngine)
     content.addAndMakeVisible (playButton);
     content.addAndMakeVisible (stopButton);
     content.addAndMakeVisible (replotButton);
-    content.addAndMakeVisible (helpButton);
+    content.addAndMakeVisible (infoButton);
     content.addAndMakeVisible (maxFreqSlider);
     content.addAndMakeVisible (windowSizeSlider);
     content.addAndMakeVisible (hopSizeSlider);
+    content.addAndMakeVisible (maxFreqLabel);
+    content.addAndMakeVisible (windowSizeLabel);
+    content.addAndMakeVisible (hopSizeLabel);
     content.addAndMakeVisible (statusLabel);
 
     for (auto* p : { &wavePlot, &envelopePlot, &spectrogramPlot, &fftPlot })
@@ -38,6 +42,15 @@ ExamplesWindow::ExamplesWindow (AudioEngine& audioEngine)
         p->setSpanSelectionEnabled (false);
         p->clearCursor ();
     }
+
+    auto styleSliderLabel = [] (juce::Label& l, const juce::String& text) {
+        l.setText (text, juce::dontSendNotification);
+        l.setFont (juce::Font (juce::FontOptions{}.withHeight (11.0f)));
+        l.setJustificationType (juce::Justification::centred);
+    };
+    styleSliderLabel (windowSizeLabel, "Window size");
+    styleSliderLabel (hopSizeLabel, "Hop size");
+    styleSliderLabel (maxFreqLabel, "Max freq (Hz)");
 
     maxFreqSlider.setRange (100.0, 10000.0, 100.0);
     maxFreqSlider.setValue (2000.0);
@@ -95,7 +108,7 @@ ExamplesWindow::ExamplesWindow (AudioEngine& audioEngine)
     };
 
     replotButton.onClick = [this] { plotAll(); };
-    helpButton.onClick = [this] { showHelp(); };
+    infoButton.onClick = [this] { showInfo(); };
 
     fileCombo.onChange = [this] { loadSelectedFile(); };
 
@@ -122,13 +135,18 @@ void ExamplesWindow::resized()
 {
     content.setBounds (getLocalBounds());
     auto area = content.getLocalBounds().reduced (8);
-    auto controls = area.removeFromTop (40);
+    auto controls = area.removeFromTop (58);
+    auto labelRow = controls.removeFromTop (16);
+
+    windowSizeLabel.setBounds (labelRow.removeFromRight (140));
+    hopSizeLabel.setBounds (labelRow.removeFromRight (140));
+    maxFreqLabel.setBounds (labelRow.removeFromRight (140));
 
     fileCombo.setBounds (controls.removeFromLeft (280));
     playButton.setBounds (controls.removeFromLeft (90));
     stopButton.setBounds (controls.removeFromLeft (90));
     replotButton.setBounds (controls.removeFromLeft (90));
-    helpButton.setBounds (controls.removeFromLeft (70));
+    infoButton.setBounds (controls.removeFromLeft (70));
     windowSizeSlider.setBounds (controls.removeFromRight (140));
     hopSizeSlider.setBounds (controls.removeFromRight (140));
     maxFreqSlider.setBounds (controls.removeFromRight (140));
@@ -276,8 +294,28 @@ void ExamplesWindow::plotAll()
     for (size_t i = 0; i < n; ++i)
         time[i] = static_cast<double> (i) / loaded.sampleRate;
 
-    const int winLen = static_cast<int> (windowSizeSlider.getValue());
-    const int hop = static_cast<int> (hopSizeSlider.getValue());
+    // The sliders' editable text boxes accept arbitrary values: sanitise
+    // them. A non-power-of-two window size would overflow the FFT work
+    // buffer (heap corruption), and a huge frame count would exhaust memory.
+    int winLen = static_cast<int> (windowSizeSlider.getValue());
+    winLen = nextPowerOfTwo (juce::jlimit (256, 4096, winLen));
+    if (static_cast<double> (winLen) != windowSizeSlider.getValue())
+        windowSizeSlider.setValue (static_cast<double> (winLen), juce::dontSendNotification);
+
+    const int hop = juce::jlimit (64, 1024, static_cast<int> (hopSizeSlider.getValue()));
+
+    // Spectrogram size guard (same policy as the analysis window): long
+    // recordings with a small hop would allocate hundreds of MB and crash.
+    {
+        const int64_t numFrames = 1 + static_cast<int64_t> (n) / hop;
+        const int64_t points = numFrames * static_cast<int64_t> (winLen / 2 + 1);
+        if (points > 24'000'000)
+        {
+            statusLabel.setText ("Spectrogram too large - increase Hop or reduce Window size, then Replot",
+                                 juce::dontSendNotification);
+            return;
+        }
+    }
 
     // 1. Waveform
     {
@@ -356,21 +394,25 @@ void ExamplesWindow::plotAll()
 
 void ExamplesWindow::updateFftAt (double positionSeconds)
 {
-    if (loaded.isEmpty() || fftPlot.numLines() == 0)
+    // Use the cached window size: the slider may have moved since the last
+    // Replot, and the cached fftWindow is what the data was prepared with.
+    if (loaded.isEmpty() || fftPlot.numLines() == 0 || fftWindow.empty())
         return;
 
-    const int winLen = static_cast<int> (windowSizeSlider.getValue());
-    const int startSample = std::min (static_cast<int> (loaded.samples.size()) - winLen,
+    const size_t winLen = fftWindow.size();
+    if (winLen > loaded.samples.size())
+        return;
+
+    const int startSample = std::min (static_cast<int> (loaded.samples.size()) - static_cast<int> (winLen),
                                       static_cast<int> (positionSeconds * loaded.sampleRate));
     if (startSample < 0)
         return;
 
-    std::vector<float> frame (static_cast<size_t> (winLen));
-    for (int i = 0; i < winLen; ++i)
-        frame[static_cast<size_t> (i)] = loaded.samples[static_cast<size_t> (startSample + i)]
-                                         * fftWindow[static_cast<size_t> (i)];
+    std::vector<float> frame (winLen);
+    for (size_t i = 0; i < winLen; ++i)
+        frame[i] = loaded.samples[static_cast<size_t> (startSample) + i] * fftWindow[i];
 
-    auto spectrum = realSpectrum (frame.data(), winLen, fftSize);
+    auto spectrum = realSpectrum (frame.data(), static_cast<int> (winLen), fftSize);
 
     Plot::LineSeries spec;
     spec.colour = juce::Colours::blue;
@@ -438,35 +480,90 @@ void ExamplesWindow::timerCallback()
     updateFftAt (pos);
 }
 
-void ExamplesWindow::showHelp()
+void ExamplesWindow::showInfo()
 {
     const juce::String file = fileCombo.getText().toLowerCase();
-    juce::String text;
 
+    // Educational page per recording; overview for anything else.
+    juce::String topic = "overview";
+    juce::String fallbackText;
     if (file.contains ("beat"))
-        text = "Beats: two strings slightly detuned interfere; the amplitude modulates at the "
-               "difference frequency |f1 - f2|. As the strings approach the same pitch the beats "
-               "slow down and disappear when they are in tune.\n\nWatch the envelope plot - the "
-               "modulation you see IS the beat.";
+    {
+        topic = "beats";
+        fallbackText = "Beats: two strings slightly detuned interfere; the amplitude modulates at the "
+                       "difference frequency |f1 - f2|. As the strings approach the same pitch the beats "
+                       "slow down and disappear when they are in tune.\n\nWatch the envelope plot - the "
+                       "modulation you see IS the beat.";
+    }
     else if (file.contains ("combo"))
-        text = "Resonance: open strings vibrate sympathetically when other strings are played, "
-               "especially when they share harmonic relationships. Look for resonances in the "
-               "spectrogram after each pluck.";
+    {
+        topic = "combos";
+        fallbackText = "Resonance: open strings vibrate sympathetically when other strings are played, "
+                       "especially when they share harmonic relationships. Look for resonances in the "
+                       "spectrogram after each pluck.";
+    }
     else if (file.contains ("harmonics"))
-        text = "Harmonics: lightly touching a string at a fractional division (1/2, 1/3, ...) "
-               "produces a pure tone at a multiple of the fundamental. Check the FFT panel while "
-               "playing - the peaks are the harmonics.";
+    {
+        topic = "harmonics";
+        fallbackText = "Harmonics: lightly touching a string at a fractional division (1/2, 1/3, ...) "
+                       "produces a pure tone at a multiple of the fundamental. Check the FFT panel while "
+                       "playing - the peaks are the harmonics.";
+    }
     else if (file.contains ("eigen"))
-        text = "Eigenfrequencies: every instrument has its own resonant frequencies. The impulse "
-               "response of an acoustic body reveals its eigenmodes as decaying sinusoids.";
+    {
+        topic = "eigen";
+        fallbackText = "Eigenfrequencies: every instrument has its own resonant frequencies. The impulse "
+                       "response of an acoustic body reveals its eigenmodes as decaying sinusoids.";
+    }
     else if (file.contains ("tapedelay"))
-        text = "Tape delay: a delayed copy of a signal summed with the original produces comb "
-               "filtering - regularly spaced notches in the spectrum. The notch spacing is 1/delay.";
+    {
+        topic = "tapedelay";
+        fallbackText = "Tape delay: a delayed copy of a signal summed with the original produces comb "
+                       "filtering - regularly spaced notches in the spectrum. The notch spacing is 1/delay.";
+    }
     else
-        text = "Four synchronised panels: waveform, amplitude envelope, spectrogram and a "
-               "real-time FFT that follows playback. Use Play to see them in sync.";
+    {
+        fallbackText = "Four synchronised panels: waveform, amplitude envelope, spectrogram and a "
+                       "real-time FFT that follows playback. Use Play to see them in sync.";
+    }
 
-    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                            "About " + fileCombo.getText(), text);
+    // Locate Resources/help/<topic>.html next to the executable or project root.
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+    auto search = [] (juce::File dir, const juce::String& t) {
+        for (int up = 0; up < 8; ++up)
+        {
+            const auto candidate = dir.getChildFile ("Resources").getChildFile ("help").getChildFile (t + ".html");
+            if (candidate.existsAsFile())
+                return candidate;
+            dir = dir.getParentDirectory();
+        }
+        return juce::File();
+    };
+
+    juce::File page = search (exe, topic);
+    if (page == juce::File())
+        page = search (juce::File::getCurrentWorkingDirectory(), topic);
+    if (page == juce::File() && topic != "overview")
+    {
+        page = search (exe, "overview");
+        if (page == juce::File())
+            page = search (juce::File::getCurrentWorkingDirectory(), "overview");
+    }
+
+    if (page == juce::File())
+    {
+        // Fallback when the help pages are not installed: the plain-text popup.
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                "About " + fileCombo.getText(), fallbackText);
+        return;
+    }
+
+    auto* dialog = new ClosableDialogWindow ("Info - " + fileCombo.getText());
+    auto* browser = new juce::WebBrowserComponent (juce::WebBrowserComponent::Options{});
+    dialog->setContentOwned (browser, true);
+    dialog->setResizable (true, true);
+    dialog->centreWithSize (780, 660);
+    dialog->setVisible (true);
+    browser->goToURL (juce::URL (page).toString (true));
 }
 } // namespace sv

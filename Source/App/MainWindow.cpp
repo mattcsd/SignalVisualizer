@@ -274,8 +274,18 @@ void MainWindow::menuItemSelected (int menuItemID, int)
     {
         pruneTrackedWindows();
         const int idx = menuItemID - 1000;
-        if (idx >= 0 && idx < static_cast<int> (trackedWindows.size()) && trackedWindows[static_cast<size_t> (idx)].window != nullptr)
-            trackedWindows[static_cast<size_t> (idx)].window->toFront (true);
+        if (idx >= 0 && idx < static_cast<int> (trackedWindows.size()))
+        {
+            // Analysis windows own plot windows: bring those along so the
+            // whole "window group" appears on top, not just the controller.
+            if (auto* window = trackedWindows[static_cast<size_t> (idx)].window.getComponent())
+            {
+                if (auto* analysis = dynamic_cast<AnalysisWindow*> (window))
+                    analysis->bringAllToFront();
+                else
+                    window->toFront (true);
+            }
+        }
         return;
     }
 

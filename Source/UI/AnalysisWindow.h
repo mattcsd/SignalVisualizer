@@ -42,6 +42,10 @@ public:
     void closeButtonPressed() override;
     void resized() override;
 
+    /** Brings this window and all of its plot windows to the front (used by
+        the "Open windows" menu so a controller brings its plots with it). */
+    void bringAllToFront();
+
 private:
     // ---- state ------------------------------------------------------------
     sv::Signal signal;

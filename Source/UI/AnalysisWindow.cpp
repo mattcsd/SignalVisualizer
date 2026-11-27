@@ -91,6 +91,14 @@ void AnalysisWindow::closeButtonPressed()
     delete this;
 }
 
+void AnalysisWindow::bringAllToFront()
+{
+    toFront (true);
+    for (auto& pw : plotWindows)
+        if (pw->isOnDesktop())
+            pw->toFront (false); // only the controller takes focus
+}
+
 void AnalysisWindow::resized()
 {
     paramPanel.setBounds (getLocalBounds());

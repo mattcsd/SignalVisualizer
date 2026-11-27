@@ -37,10 +37,13 @@ private:
     juce::TextButton playButton { "Play" };
     juce::TextButton stopButton { "Stop" };
     juce::TextButton replotButton { "Replot" };
-    juce::TextButton helpButton { "Help" };
+    juce::TextButton infoButton { "Info" };
     juce::Slider maxFreqSlider;
     juce::Slider windowSizeSlider;
     juce::Slider hopSizeSlider;
+    juce::Label maxFreqLabel;
+    juce::Label windowSizeLabel;
+    juce::Label hopSizeLabel;
     juce::Label statusLabel;
 
     juce::File recordingsDir;
@@ -53,7 +56,7 @@ private:
     void loadSelectedFile();
     void plotAll();
     void timerCallback() override;
-    void showHelp();
+    void showInfo();
     void updateFftAt (double positionSeconds);
 
     double playbackStartWallSeconds = 0.0;
