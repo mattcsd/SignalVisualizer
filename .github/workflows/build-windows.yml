@@ -1,0 +1,46 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Configure
+        # Static MSVC runtime (/MT) so the exe runs on any Windows 10/11
+        # machine without the VC++ redistributable installed.
+        run: >
+          cmake -S . -B build
+          -DSIGNALVIS_BUILD_APP=ON
+          -DSIGNALVIS_BUILD_TESTS=ON
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+
+      - name: Build app
+        run: cmake --build build --config Release --target SignalVisualizer
+
+      - name: Build tests
+        run: cmake --build build --config Release --target SignalVisualizerTests
+
+      - name: Run DSP test suite
+        run: build\SignalVisualizerTests_artefacts\Release\SignalVisualizerTests.exe
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "build\SignalVisualizer_artefacts\Release\Signal Visualizer.exe" "dist\"
+          Copy-Item -Recurse -Force "Resources" "dist\"
+          Compress-Archive -Path "dist\*" -DestinationPath "SignalVisualizer-windows.zip" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SignalVisualizer-windows
+          path: SignalVisualizer-windows.zip
+          if-no-files-found: error
