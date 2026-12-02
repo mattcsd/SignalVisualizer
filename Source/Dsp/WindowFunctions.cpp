@@ -1,11 +1,13 @@
 #include "WindowFunctions.h"
 
 #include <cmath>
+#include <numbers>
 
 namespace sv
 {
-// M_PI is not defined by MSVC (a Unix/GCC extension), so use our own constant.
-constexpr double kTwoPi = 6.28318530717958647692;
+// M_PI is not defined by MSVC (a Unix/GCC extension), so use the C++20
+// standard constant instead.
+constexpr double kTwoPi = 2.0 * std::numbers::pi;
 
 double besselI0 (double x)
 {
