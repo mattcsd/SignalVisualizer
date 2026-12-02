@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><title>Sympathetic resonance</title></head>
+<body>
+<h1>Sympathetic resonance</h1>
+<p class="lead">A plucked string makes other, untouched strings vibrate - especially those that share its frequencies.</p>
+
+<h2>What is happening</h2>
+<p>Every string has its own set of natural frequencies (its harmonics). When a nearby sound contains one of
+those frequencies, energy flows into the string and it starts to vibrate on its own &ndash; this is
+<b>sympathetic resonance</b>, and it is the principle behind the sympathetic strings of instruments like the
+sitar or the Cretan lute.</p>
+<figure><svg viewBox="0 0 720 220" xmlns="http://www.w3.org/2000/svg">
+<rect x="70" y="53" width="26" height="117" fill="#1f77b4"/>
+<text x="83" y="190" font-size="11" fill="#333" text-anchor="middle">1f<sub>0</sub></text>
+<rect x="144" y="112" width="26" height="58" fill="#1f77b4"/>
+<text x="157" y="190" font-size="11" fill="#333" text-anchor="middle">2f<sub>0</sub></text>
+<rect x="218" y="131" width="26" height="39" fill="#1f77b4"/>
+<text x="231" y="190" font-size="11" fill="#333" text-anchor="middle">3f<sub>0</sub></text>
+<rect x="292" y="141" width="26" height="29" fill="#1f77b4"/>
+<text x="305" y="190" font-size="11" fill="#333" text-anchor="middle">4f<sub>0</sub></text>
+<rect x="366" y="147" width="26" height="23" fill="#1f77b4"/>
+<text x="379" y="190" font-size="11" fill="#333" text-anchor="middle">5f<sub>0</sub></text>
+<rect x="440" y="150" width="26" height="20" fill="#1f77b4"/>
+<text x="453" y="190" font-size="11" fill="#333" text-anchor="middle">6f<sub>0</sub></text>
+<rect x="514" y="153" width="26" height="17" fill="#1f77b4"/>
+<text x="527" y="190" font-size="11" fill="#333" text-anchor="middle">7f<sub>0</sub></text>
+<rect x="588" y="155" width="26" height="15" fill="#1f77b4"/>
+<text x="601" y="190" font-size="11" fill="#333" text-anchor="middle">8f<sub>0</sub></text>
+</svg><figcaption>The natural frequencies of a string: f<sub>0</sub>, 2f<sub>0</sub>, 3f<sub>0</sub>, &hellip; (heights exaggerated). An exciting tone transfers energy whenever it lands on one of these.</figcaption></figure>
+<h2>The maths</h2>
+<p>A string fixed at both ends can only vibrate at whole-number multiples of its fundamental:</p>
+<p class="formula">f<sub>n</sub> = n &middot; f<sub>0</sub>, &nbsp; n = 1, 2, 3, &hellip;</p>
+<p>Resonance builds up when the driving frequency matches one of the f<sub>n</sub>. The closer the match, and the
+lower the damping of the string, the stronger the sympathetic vibration.</p>
+<h2>Watch for it in the app</h2>
+<ul>
+<li>After each pluck, look for <b>new bright lines appearing in the spectrogram</b> at the open strings&rsquo; frequencies &ndash; those are resonances, not plucks.</li>
+<li>The <b>FFT panel</b> shows peaks at harmonically related frequencies: the open strings of this instrument.</li>
+</ul>
+<div class="tip"><b>Try this:</b> play the recording and follow one string&rsquo;s frequency line in the spectrogram. Notice it glows briefly right after each pluck of <i>another</i> string, then dies away.</div>
+
+</body></html>

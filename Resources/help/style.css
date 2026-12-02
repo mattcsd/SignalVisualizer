@@ -1,0 +1,22 @@
+body {
+  font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: #222; margin: 26px auto; max-width: 720px; padding: 0 22px 40px;
+  line-height: 1.55; font-size: 15px;
+}
+h1 { font-size: 26px; margin-bottom: 4px; }
+h2 { font-size: 18px; margin-top: 26px; border-bottom: 1px solid #e4e4e4; padding-bottom: 4px; }
+p.lead { font-size: 16px; color: #444; }
+.formula {
+  font-family: Georgia, "Times New Roman", serif; font-style: italic;
+  font-size: 19px; background: #f4f6f8; border-left: 4px solid #1f77b4;
+  padding: 10px 16px; border-radius: 0 8px 8px 0; overflow-x: auto;
+}
+figure { margin: 20px 0; }
+figcaption { font-size: 13px; color: #666; text-align: center; margin-top: 6px; }
+svg { width: 100%; height: auto; background: #fdfdfd; border: 1px solid #ddd; border-radius: 8px; }
+ul { padding-left: 20px; }
+li { margin: 6px 0; }
+table { border-collapse: collapse; margin: 12px 0; }
+td, th { border: 1px solid #ccc; padding: 6px 14px; text-align: left; font-size: 14px; }
+th { background: #f4f6f8; }
+.tip { background: #fff8e6; border-left: 4px solid #f0b400; padding: 10px 16px; border-radius: 0 8px 8px 0; }

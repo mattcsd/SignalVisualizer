@@ -1,5 +1,4 @@
-build/
+/build/
 *.xcodeproj
 *.xcworkspace
-Resources/
 .DS_Store

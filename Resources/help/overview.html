@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"><title>The four panels</title></head>
+<body>
+<h1>The four panels</h1>
+<p class="lead">A quick guide to reading the Examples window: four synchronised views of the same sound.</p>
+
+<h2>The panels</h2>
+<ul>
+<li><b>Waveform</b> &ndash; amplitude against time. What the speaker cone does.</li>
+<li><b>Amplitude envelope</b> &ndash; the slow loudness contour, ignoring the fast oscillations. Beats and decays live here.</li>
+<li><b>Spectrogram</b> &ndash; time against frequency. Bright = loud. Horizontal lines are steady tones; vertical smears are percussive hits.</li>
+<li><b>FFT panel</b> &ndash; a high-resolution snapshot of the spectrum at the playback cursor. Peaks = the frequencies present right now.</li>
+</ul>
+<h2>Controls</h2>
+<ul>
+<li><b>Play / Stop</b> &ndash; hear the recording while the cursor sweeps all four panels.</li>
+<li><b>Window size</b> &ndash; the analysis window length: larger = sharper frequencies, smaller = sharper timing.</li>
+<li><b>Hop size</b> &ndash; the time step of the spectrogram: smaller = smoother, larger = blockier but faster.</li>
+<li><b>Max freq</b> &ndash; the top of the spectrogram&rsquo;s frequency range. Raise it to see higher overtones.</li>
+</ul>
+<div class="tip"><b>Zooming:</b> use the mouse wheel on any panel to zoom its x-axis, drag with the right or middle button to pan, and double-click to reset.</div>
+<h2>Pick a recording</h2>
+<p>Each recording in the list illustrates a different idea: <b>beat</b> (interference),
+<b>combos</b> (sympathetic resonance), <b>harmonics</b> (flageolets), <b>eigen</b> (natural vibration modes)
+and <b>tapedelay</b> (echo and comb filtering). Select one and press Info for its own page.</p>
+
+</body></html>
