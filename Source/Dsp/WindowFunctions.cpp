@@ -4,6 +4,9 @@
 
 namespace sv
 {
+// M_PI is not defined by MSVC (a Unix/GCC extension), so use our own constant.
+constexpr double kTwoPi = 6.28318530717958647692;
+
 double besselI0 (double x)
 {
     // Series expansion, sufficient for kaiser beta <= 50 like scipy's i0.
@@ -47,7 +50,7 @@ std::vector<float> makeWindow (WindowType type, size_t size, float kaiserBeta)
         case WindowType::blackman:
             for (size_t n = 0; n < size; ++n)
             {
-                const double a = 2.0 * M_PI * static_cast<double> (n) / nMinus1;
+                const double a = kTwoPi * static_cast<double> (n) / nMinus1;
                 w[n] = static_cast<float> (0.42 - 0.5 * std::cos (a) + 0.08 * std::cos (2.0 * a));
             }
             break;
@@ -55,7 +58,7 @@ std::vector<float> makeWindow (WindowType type, size_t size, float kaiserBeta)
         case WindowType::hamming:
             for (size_t n = 0; n < size; ++n)
             {
-                const double a = 2.0 * M_PI * static_cast<double> (n) / nMinus1;
+                const double a = kTwoPi * static_cast<double> (n) / nMinus1;
                 w[n] = static_cast<float> (0.54 - 0.46 * std::cos (a));
             }
             break;
@@ -63,7 +66,7 @@ std::vector<float> makeWindow (WindowType type, size_t size, float kaiserBeta)
         case WindowType::hanning:
             for (size_t n = 0; n < size; ++n)
             {
-                const double a = 2.0 * M_PI * static_cast<double> (n) / nMinus1;
+                const double a = kTwoPi * static_cast<double> (n) / nMinus1;
                 w[n] = static_cast<float> (0.5 - 0.5 * std::cos (a));
             }
             break;
@@ -94,7 +97,7 @@ std::vector<float> makeBlackmanHarris (size_t size)
     std::vector<float> w (size);
     for (size_t n = 0; n < size; ++n)
     {
-        const double t = 2.0 * M_PI * static_cast<double> (n) / nMinus1;
+        const double t = kTwoPi * static_cast<double> (n) / nMinus1;
         w[n] = static_cast<float> (a0 - a1 * std::cos (t) + a2 * std::cos (2.0 * t) - a3 * std::cos (3.0 * t));
     }
     return w;
