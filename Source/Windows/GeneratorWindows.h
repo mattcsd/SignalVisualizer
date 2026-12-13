@@ -105,6 +105,7 @@ protected:
     sv::Signal generated;
     bool hasSpan = false;
     double spanStartSeconds = 0.0, spanEndSeconds = 0.0;
+    double lastDurationSeconds = 0.0; // detects duration changes (view reset)
 
     /** Subclasses implement: return the generated signal for current parameters. */
     virtual sv::Signal regenerate() = 0;

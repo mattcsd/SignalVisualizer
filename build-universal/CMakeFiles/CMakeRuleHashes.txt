@@ -1,0 +1,2 @@
+# Hashes of file build rules.
+2daf925b583bae04d48c978edde1b2fd SignalVisualizer_artefacts/JuceLibraryCode/SignalVisualizer/PkgInfo

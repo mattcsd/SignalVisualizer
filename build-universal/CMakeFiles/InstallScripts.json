@@ -1,0 +1,11 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/kez542/Documents/code/SignalVisualizer/build-universal/cmake_install.cmake",
+		"/Users/kez542/Documents/code/SignalVisualizer/build-universal/third_party/JUCE/cmake_install.cmake",
+		"/Users/kez542/Documents/code/SignalVisualizer/build-universal/third_party/JUCE/modules/cmake_install.cmake",
+		"/Users/kez542/Documents/code/SignalVisualizer/build-universal/third_party/JUCE/extras/Build/cmake_install.cmake",
+		"/Users/kez542/Documents/code/SignalVisualizer/build-universal/third_party/JUCE/extras/Build/juceaide/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

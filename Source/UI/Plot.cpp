@@ -532,10 +532,17 @@ void Plot::drawAxes (juce::Graphics& g)
         if (yLabel.isNotEmpty())
         {
             juce::Graphics::ScopedSaveState save (g);
+
+            // Rotate the label text 90 degrees so it reads bottom-to-top along
+            // the y axis. The text box is centred horizontally on the pivot
+            // (so after rotation the label is centred vertically on the plot
+            // area and lands fully inside the left margin).
+            const float pivotX = static_cast<float> (plotArea.getX() - 32);
+            const float pivotY = static_cast<float> (plotArea.getCentreY());
             g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi,
-                                                             static_cast<float> (plotArea.getX() - 32),
-                                                             static_cast<float> (plotArea.getCentreY())));
-            g.drawText (yLabel, juce::Rectangle<int> (plotArea.getX() - 32 - 200, plotArea.getCentreY() - 50, 200, 20),
+                                                             pivotX, pivotY));
+            g.drawText (yLabel,
+                        juce::Rectangle<int> (static_cast<int> (pivotX) - 100, static_cast<int> (pivotY) - 20, 200, 20),
                         juce::Justification::centred, false);
         }
     }

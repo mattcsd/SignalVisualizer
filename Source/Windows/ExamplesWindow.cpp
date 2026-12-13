@@ -304,19 +304,6 @@ void ExamplesWindow::plotAll()
 
     const int hop = juce::jlimit (64, 1024, static_cast<int> (hopSizeSlider.getValue()));
 
-    // Spectrogram size guard (same policy as the analysis window): long
-    // recordings with a small hop would allocate hundreds of MB and crash.
-    {
-        const int64_t numFrames = 1 + static_cast<int64_t> (n) / hop;
-        const int64_t points = numFrames * static_cast<int64_t> (winLen / 2 + 1);
-        if (points > 24'000'000)
-        {
-            statusLabel.setText ("Spectrogram too large - increase Hop or reduce Window size, then Replot",
-                                 juce::dontSendNotification);
-            return;
-        }
-    }
-
     // 1. Waveform
     {
         wavePlot.clear();
@@ -358,22 +345,37 @@ void ExamplesWindow::plotAll()
         envelopePlot.addLine (std::move (line));
     }
 
-    // 3. Spectrogram
+    // 3. Spectrogram. Guarded by the same size policy as the analysis window
+    //    (long recordings with a small hop would allocate hundreds of MB and
+    //    crash). When it trips, the panel is cleared and labelled instead of
+    //    silently keeping the previous track's image - the other panels always
+    //    update, so a track change never leaves stale plots behind.
     {
         spectrogramPlot.clear();
         spectrogramPlot.setTitle ("Spectrogram");
         spectrogramPlot.setAxisLabels ("Time (s)", "Frequency (Hz)");
 
-        StftParams params;
-        params.nfft = winLen;
-        params.windowType = WindowType::hamming;
-        auto spec = spectrogramLinear (loaded, params, winLen, hop);
+        const int64_t numFrames = 1 + static_cast<int64_t> (n) / hop;
+        const int64_t points = numFrames * static_cast<int64_t> (winLen / 2 + 1);
+        if (points > 24'000'000)
+        {
+            statusLabel.setText ("Spectrogram too large - increase Hop or reduce Window size, then Replot",
+                                 juce::dontSendNotification);
+            spectrogramPlot.setTitle ("Spectrogram (too large - increase Hop or reduce Window size)");
+        }
+        else
+        {
+            StftParams params;
+            params.nfft = winLen;
+            params.windowType = WindowType::hamming;
+            auto spec = spectrogramLinear (loaded, params, winLen, hop);
 
-        spectrogramPlot.setXRangesFor (0.0, spec.timeEdges.empty() ? 1.0 : spec.timeEdges.back());
-        const double maxF = maxFreqSlider.getValue();
-        spectrogramPlot.setYRangesFor (0.0, maxF);
-        spectrogramPlot.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames,
-                                        spec.timeEdges, spec.freqEdges, -60.0, 0.0);
+            spectrogramPlot.setXRangesFor (0.0, spec.timeEdges.empty() ? 1.0 : spec.timeEdges.back());
+            const double maxF = maxFreqSlider.getValue();
+            spectrogramPlot.setYRangesFor (0.0, maxF);
+            spectrogramPlot.setSpectrogram (spec.dbValues, spec.numBins, spec.numFrames,
+                                            spec.timeEdges, spec.freqEdges, -60.0, 0.0);
+        }
     }
 
     // 4. FFT panel setup

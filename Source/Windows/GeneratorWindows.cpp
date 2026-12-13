@@ -156,15 +156,22 @@ void GeneratorWindow::updateSignal()
     generated = regenerate();
 
     // Retain the current x zoom/pan when a parameter changes, so the user
-    // keeps looking at the same time region of the (new) waveform.
+    // keeps looking at the same time region of the (new) waveform...
     const bool hadData = plot.numLines() > 0;
     const double oldX0 = plot.getDataBounds().getX();
     const double oldWidth = plot.getDataBounds().getWidth();
 
+    // ...EXCEPT when the duration changed: the retained view would show the
+    // identical first N seconds of the new signal and the plot would appear
+    // not to have updated at all.
+    const double duration = generated.durationSeconds();
+    const bool durationChanged = lastDurationSeconds > 0.0
+                                 && std::abs (duration - lastDurationSeconds) > 1e-9;
+    lastDurationSeconds = duration;
+
     plot.clear();
 
-    const double duration = generated.durationSeconds();
-    if (hadData && std::isfinite (oldX0) && oldWidth > 0.0)
+    if (hadData && ! durationChanged && std::isfinite (oldX0) && oldWidth > 0.0)
     {
         // Clamp the retained view into [0, duration] (the duration may have
         // changed).

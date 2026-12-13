@@ -94,6 +94,9 @@ private:
 
     juce::Slider betaSlider;
 
+    juce::ComboBox resolutionPreset;   // Low/Medium/High presets for window/overlap/NFFT
+    bool applyingPreset = false;       // guards markParamsDirty while a preset sets values
+
     juce::TextButton plotButton { "Plot" };
     juce::TextButton playButton { "Play" };
     juce::TextButton stopButton { "Stop" };
@@ -102,6 +105,20 @@ private:
     juce::TextButton filterResponseButton { "Show Filter Response" };
 
     juce::Label statusLabel;
+
+    // Parameter-change tracking: the Plot button changes colour while the
+    // displayed plots are stale (any parameter changed since the last plot).
+    bool paramsDirty = false;
+    juce::Colour plotButtonDefaultColour;
+    void markParamsDirty();
+
+    // Controls grouped for fading: when a group does not apply to the current
+    // method, its members are dimmed (and disabled) so the inactive sections
+    // are visually obvious.
+    std::vector<juce::Component*> filterGroup;
+    std::vector<juce::Component*> pitchGroup;
+    std::vector<juce::Component*> showPitchRow;
+    static void setGroupFaded (const std::vector<juce::Component*>& group, bool faded);
 
     // ---- helpers ----------------------------------------------------------
     void buildUi();
@@ -123,8 +140,17 @@ private:
     Plot& newPlot (juce::String title, juce::String xLabel, juce::String yLabel, bool timeAxis = false);
     void clearPlots();
     void enableSpanSelection (Plot& plot, std::shared_ptr<const Signal> playSignal = {});
-    bool stftParametersValid (const StftParams& params, int winLen);
     bool spectrogramSizeIsSafe (const StftParams& params, int winLen, int hop);
+
+    /** Applies a resolution preset to the window/overlap/NFFT controls and
+        explains it to the user. */
+    void applyResolutionPreset (juce::String preset);
+
+    /** Fixes invalid STFT parameters in place (NFFT < window, min freq >= max
+        freq, overlap >= window), updates the corresponding controls and shows
+        an informative message. Returns the list of corrections applied. */
+    juce::String autoCorrectParameters (StftParams& params, int winLen);
+
     juce::String formatTimestamp (double seconds) const;
 
     // playback

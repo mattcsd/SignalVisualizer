@@ -64,6 +64,14 @@ AnalysisWindow::AnalysisWindow (const juce::String& name, sv::Signal sig, AudioE
     playbackSignal = originalSignal;
     player.setSignal (originalSignal);
 
+    // Cascade new controller windows so opening a second analysis window
+    // doesn't stack it exactly on top of the previous one (which made it look
+    // like the old window had been "replaced").
+    static juce::Component::SafePointer<AnalysisWindow> lastOpened;
+    if (lastOpened != nullptr && lastOpened->isOnDesktop())
+        setTopLeftPosition (lastOpened->getPosition() + juce::Point<int> (28, 28));
+    lastOpened = this;
+
     // Show the window (top-level) and register it with the main window so it
     // appears in the "Open windows" menu.
     if (! isOnDesktop())
@@ -149,11 +157,14 @@ void AnalysisWindow::buildUi()
     // Spectrogram group
     addGroupLabel ("Spectrogram parameters");
 
-    auto addCombo = [&] (juce::ComboBox& combo, const juce::StringArray& items, int defaultIdx = 0) {
+    auto addCombo = [&] (juce::ComboBox& combo, const juce::StringArray& items, int defaultIdx = 0,
+                         std::vector<juce::Component*>* group = nullptr) {
         combo.addItemList (items, 1);
         combo.setSelectedItemIndex (defaultIdx);
         combo.setBounds (200, y, 132, 24);
         paramPanel.addAndMakeVisible (combo);
+        if (group != nullptr)
+            group->push_back (&combo);
         y += 24;
     };
 
@@ -202,6 +213,13 @@ void AnalysisWindow::buildUi()
     }
 
     {
+        auto* l = new juce::Label ({}, "Resolution");
+        l->setBounds (8, y, 180, 24);
+        paramPanel.addAndMakeVisible (l);
+        addCombo (resolutionPreset, { "Manual", "Low", "Medium", "High" }, 0);
+    }
+
+    {
         auto* l = new juce::Label ({}, "Min freq (Hz)");
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
@@ -236,26 +254,30 @@ void AnalysisWindow::buildUi()
     showPitchToggle.setBounds (8, y, 200, 22);
     paramPanel.addAndMakeVisible (showPitchToggle);
     showPitchToggle.onStateChange = refreshUi; // enables the pitch controls
+    showPitchRow.push_back (&showPitchToggle);
     y += 24;
 
     // Pitch group
-    addGroupLabel ("Pitch");
+    pitchGroup.push_back (addGroupLabel ("Pitch"));
     {
         auto* l = new juce::Label ({}, "Method");
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
-        addCombo (pitchMethod, { "Autocorrelation", "Cross-correlation", "Subharmonics", "Cepstrum" }, 0);
+        pitchGroup.push_back (l);
+        addCombo (pitchMethod, { "Autocorrelation", "Cross-correlation", "Subharmonics", "Cepstrum" }, 0, &pitchGroup);
     }
 
     {
         auto* l = new juce::Label ({}, "Min pitch (Hz)");
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
+        pitchGroup.push_back (l);
         minPitchSlider.setRange (20.0, 500.0, 1.0);
         minPitchSlider.setValue (75.0);
         minPitchSlider.setBounds (200, y, 132, 24);
         minPitchSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         paramPanel.addAndMakeVisible (minPitchSlider);
+        pitchGroup.push_back (&minPitchSlider);
         y += 26;
     }
 
@@ -263,21 +285,24 @@ void AnalysisWindow::buildUi()
         auto* l = new juce::Label ({}, "Max pitch (Hz)");
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
+        pitchGroup.push_back (l);
         maxPitchSlider.setRange (100.0, 2000.0, 1.0);
         maxPitchSlider.setValue (600.0);
         maxPitchSlider.setBounds (200, y, 132, 24);
         maxPitchSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
         paramPanel.addAndMakeVisible (maxPitchSlider);
+        pitchGroup.push_back (&maxPitchSlider);
         y += 26;
     }
 
     // Filtering group
-    addGroupLabel ("Filtering");
+    filterGroup.push_back (addGroupLabel ("Filtering"));
     {
         auto* l = new juce::Label ({}, "Type");
         l->setBounds (8, y, 180, 24);
         paramPanel.addAndMakeVisible (l);
-        addCombo (filterType, { "Harmonic", "Lowpass", "Highpass", "Bandpass", "Bandstop" }, 0);
+        filterGroup.push_back (l);
+        addCombo (filterType, { "Harmonic", "Lowpass", "Highpass", "Bandpass", "Bandstop" }, 0, &filterGroup);
         filterType.onChange = refreshUi; // enables the sliders belonging to the type
     }
 
@@ -287,20 +312,24 @@ void AnalysisWindow::buildUi()
         auto* lab1 = new juce::Label ({}, l1);
         lab1->setBounds (8, y, 84, 24);
         paramPanel.addAndMakeVisible (lab1);
+        filterGroup.push_back (lab1);
         s1.setRange (lo1, hi1, step1);
         s1.setValue (v1);
         s1.setBounds (94, y, 94, 24);
         s1.setTextBoxStyle (juce::Slider::TextBoxRight, false, 36, 20);
         paramPanel.addAndMakeVisible (s1);
+        filterGroup.push_back (&s1);
 
         auto* lab2 = new juce::Label ({}, l2);
         lab2->setBounds (200, y, 82, 24);
         paramPanel.addAndMakeVisible (lab2);
+        filterGroup.push_back (lab2);
         s2.setRange (lo2, hi2, step2);
         s2.setValue (v2);
         s2.setBounds (284, y, 130, 24);
         s2.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 20);
         paramPanel.addAndMakeVisible (s2);
+        filterGroup.push_back (&s2);
         y += 26;
     };
 
@@ -315,6 +344,7 @@ void AnalysisWindow::buildUi()
     filterSpectrogramView.setBounds (8, y, 200, 22);
     paramPanel.addAndMakeVisible (filterSpectrogramView);
     filterSpectrogramView.onStateChange = refreshUi; // enables the STFT parameters for this view
+    filterGroup.push_back (&filterSpectrogramView);
     y += 24;
 
     // Kaiser beta (STE / FT when Kaiser is selected)
@@ -338,6 +368,7 @@ void AnalysisWindow::buildUi()
     filterResponseButton.setBounds (172, y + 4, 160, 30);
     paramPanel.addAndMakeVisible (filterResponseButton);
     filterResponseButton.onClick = [this] { showFilterResponse(); };
+    filterGroup.push_back (&filterResponseButton);
 
     saveCsvButton.setBounds (8, y + 40, 156, 30);
     paramPanel.addAndMakeVisible (saveCsvButton);
@@ -360,6 +391,48 @@ void AnalysisWindow::buildUi()
     statusLabel.setColour (juce::Label::textColourId, juce::Colours::darkgrey);
     statusLabel.setMinimumHorizontalScale (1.0f);
     paramPanel.addAndMakeVisible (statusLabel);
+
+    // ---- parameter-change tracking -----------------------------------------
+    // Recolour the Plot button whenever any parameter changes, until the next
+    // (re)plot, so it is obvious that the visible plots are stale. Attached at
+    // the end of construction so the initial value setup doesn't mark the
+    // window dirty.
+    plotButtonDefaultColour = plotButton.findColour (juce::TextButton::buttonColourId);
+
+    const auto markDirty = [this] { markParamsDirty(); };
+    for (auto* s : { &windowSizeSlider, &overlapSlider, &minFreqSlider, &maxFreqSlider,
+                     &minPitchSlider, &maxPitchSlider, &fundMultSlider, &centerFreqSlider,
+                     &percentageSlider, &fcutSlider, &fcut1Slider, &fcut2Slider, &betaSlider })
+        s->onValueChange = markDirty;
+
+    nfftCombo.onChange = markDirty;
+    drawStyle.onChange = markDirty;
+    pitchMethod.onChange = markDirty;
+
+    // Preset selection sets the three parameters and explains the choice.
+    resolutionPreset.onChange = [this] {
+        const juce::String preset = resolutionPreset.getText();
+        if (preset == "Low" || preset == "Medium" || preset == "High")
+            applyResolutionPreset (preset);
+    };
+
+    // These controls also flip enabled states, so compose with the existing
+    // handlers.
+    const auto dirtyAnd = [this] (std::function<void()> extra) {
+        return [this, extra] { markParamsDirty(); if (extra) extra(); };
+    };
+    windowType.onChange = dirtyAnd (refreshUi);
+    filterType.onChange = dirtyAnd (refreshUi);
+    showPitchToggle.onStateChange = dirtyAnd (refreshUi);
+    filterSpectrogramView.onStateChange = dirtyAnd (refreshUi);
+
+    // The method selector replots immediately; still mark dirty first so a
+    // failed validation (no plot produced) leaves the button highlighted.
+    methodSelector.onChange = [this, refreshUi] {
+        markParamsDirty();
+        refreshUi();
+        requestAnalysis();
+    };
 
     // The panel's natural height drives the window size (see the constructor).
     paramPanel.setSize (430, y + 156);
@@ -386,6 +459,7 @@ void AnalysisWindow::updateUiState (juce::String method)
     windowType.setEnabled (windowed || isFt);
     windowSizeSlider.setEnabled (! isFt && ! isPitch && ! isWave
                                  && (! isFilter || filterSpectrogramView.getToggleState()));
+    resolutionPreset.setEnabled (windowSizeSlider.isEnabled());
     overlapSlider.setEnabled (isSpect || isStftSpect || isCentroid || isSte
                               || (isFilter && filterSpectrogramView.getToggleState()));
     nfftCombo.setEnabled (windowed);
@@ -414,6 +488,32 @@ void AnalysisWindow::updateUiState (juce::String method)
     fcut2Slider.setEnabled (fcut1Slider.isEnabled());
     filterSpectrogramView.setEnabled (isFilter);
     filterResponseButton.setEnabled (isFilter);
+
+    // Fade whole groups when they do not apply to the current method, so the
+    // inactive sections are visually obvious (dimmed).
+    setGroupFaded (filterGroup, ! isFilter);
+    setGroupFaded (pitchGroup, ! pitchOn);
+    setGroupFaded (showPitchRow, ! showPitchToggle.isEnabled());
+}
+
+//==============================================================================
+void AnalysisWindow::markParamsDirty()
+{
+    // A manual tweak invalidates the active resolution preset.
+    if (! applyingPreset && resolutionPreset.getText() != "Manual")
+        resolutionPreset.setSelectedItemIndex (0, juce::dontSendNotification);
+
+    if (paramsDirty)
+        return;
+    paramsDirty = true;
+    plotButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffe67e22)); // orange
+}
+
+void AnalysisWindow::setGroupFaded (const std::vector<juce::Component*>& group, bool faded)
+{
+    for (auto* c : group)
+        if (c != nullptr)
+            c->setAlpha (faded ? 0.35f : 1.0f);
 }
 
 sv::StftParams AnalysisWindow::currentStftParams() const
@@ -438,6 +538,10 @@ sv::StftParams AnalysisWindow::currentStftParams() const
 
 void AnalysisWindow::requestAnalysis()
 {
+    // Any plot produced from now on reflects the current parameters.
+    paramsDirty = false;
+    plotButton.setColour (juce::TextButton::buttonColourId, plotButtonDefaultColour);
+
     // Guard against pathological memory use on very long signals (e.g. a
     // 10-minute recording): most analyses allocate O(n) or more per plot.
     if (signal.samples.size() > 20'000'000)
@@ -491,6 +595,7 @@ Plot& AnalysisWindow::newPlot (juce::String title, juce::String xLabel, juce::St
     window->toFront (false);
 
     auto& plot = window->plot;
+    plot.setTitle (window->getName()); // in-plot title (the OS title bar can truncate)
     plotWindows.push_back (std::move (window));
     plots.push_back (&plot);
     if (timeAxis)
@@ -522,32 +627,110 @@ void AnalysisWindow::enableSpanSelection (Plot& p, std::shared_ptr<const Signal>
     };
 }
 
-bool AnalysisWindow::stftParametersValid (const StftParams& params, int winLen)
+juce::String AnalysisWindow::autoCorrectParameters (StftParams& params, int winLen)
 {
+    juce::String corrections;
+
+    // The FFT must be at least as long as the window, otherwise the frame it
+    // analyses is longer than the transform itself. Bump NFFT to the next
+    // power of two and continue.
     if (params.nfft < winLen)
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                "NFFT smaller than the window",
-                                                "The FFT length (NFFT = " + juce::String (params.nfft)
-                                                    + ") must be at least the window size ("
-                                                    + juce::String (winLen) + " samples = "
-                                                    + juce::String (params.windowSizeSeconds * 1000.0, 1)
-                                                    + " ms).\n\nIncrease NFFT or reduce the window size.");
-        statusLabel.setText ("NFFT must be >= window size (" + juce::String (winLen) + " samples)",
-                             juce::dontSendNotification);
-        return false;
+        int fixed = 512;
+        while (fixed < winLen)
+            fixed <<= 1;
+        corrections << "NFFT " << juce::String (params.nfft) << " -> " << juce::String (fixed)
+                    << ": the FFT must be at least as long as the window ("
+                    << juce::String (winLen) << " samples).\n";
+        params.nfft = fixed;
+
+        const int idx = static_cast<int> (std::log2 (static_cast<double> (fixed))) - 9;
+        if (idx >= 0 && idx < nfftCombo.getNumItems())
+            nfftCombo.setSelectedItemIndex (idx, juce::dontSendNotification);
     }
 
+    // The minimum frequency must stay below the maximum.
     if (params.minFrequencyHz >= params.maxFrequencyHz)
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                "Invalid frequency range",
-                                                "The minimum frequency must be smaller than the maximum frequency.");
-        statusLabel.setText ("Min frequency must be smaller than max frequency", juce::dontSendNotification);
-        return false;
+        const double fixed = std::max (0.0, params.maxFrequencyHz - 100.0);
+        corrections << "Min frequency " << juce::String (params.minFrequencyHz, 0) << " -> "
+                    << juce::String (fixed, 0) << " Hz: the minimum frequency must be lower than the maximum ("
+                    << juce::String (params.maxFrequencyHz, 0) << " Hz).\n";
+        params.minFrequencyHz = fixed;
+        minFreqSlider.setValue (fixed, juce::dontSendNotification);
     }
 
-    return true;
+    // The overlap must be shorter than the window, otherwise the analysis
+    // frames would not advance (a hop of ~1 sample would make the analysis
+    // enormous for no benefit).
+    if (params.windowSizeSeconds > 0.0 && params.overlapSeconds >= params.windowSizeSeconds)
+    {
+        const double fixed = params.windowSizeSeconds * 0.5;
+        corrections << "Overlap " << juce::String (params.overlapSeconds * 1000.0, 1) << " -> "
+                    << juce::String (fixed * 1000.0, 1) << " ms: the overlap must be shorter than the window ("
+                    << juce::String (params.windowSizeSeconds * 1000.0, 1) << " ms).\n";
+        params.overlapSeconds = fixed;
+        overlapSlider.setValue (fixed, juce::dontSendNotification);
+    }
+
+    if (corrections.isNotEmpty())
+    {
+        statusLabel.setText ("Parameters adjusted automatically", juce::dontSendNotification);
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                "Parameters adjusted automatically",
+                                                corrections.trimEnd()
+                                                    + "\n\nThe plot was computed with the corrected values.");
+    }
+
+    return corrections;
+}
+
+void AnalysisWindow::applyResolutionPreset (juce::String preset)
+{
+    double winSeconds = 0.05, overlapSeconds = 0.025;
+    int nfft = 4096;
+    juce::String explanation;
+
+    if (preset == "Low")
+    {
+        winSeconds = 0.1;
+        overlapSeconds = 0.05;
+        nfft = 2048;
+        explanation = "Low resolution analyses with a long window (100 ms).\n"
+                      "Fast to compute and good for long signals, but rapid changes in time are blurred.";
+    }
+    else if (preset == "High")
+    {
+        winSeconds = 0.03;
+        overlapSeconds = 0.02;
+        nfft = 8192;
+        explanation = "High resolution analyses with a short window (30 ms) and a large FFT.\n"
+                      "The finest frequency detail, but spectrograms need more memory on long signals.";
+    }
+    else
+    {
+        explanation = "Medium resolution balances time and frequency detail (50 ms window,\n"
+                      "50% overlap) - the default choice for most signals.";
+    }
+
+    applyingPreset = true;
+    windowSizeSlider.setValue (winSeconds, juce::dontSendNotification);
+    overlapSlider.setValue (overlapSeconds, juce::dontSendNotification);
+    const int idx = static_cast<int> (std::log2 (static_cast<double> (nfft))) - 9;
+    if (idx >= 0 && idx < nfftCombo.getNumItems())
+        nfftCombo.setSelectedItemIndex (idx, juce::dontSendNotification);
+    applyingPreset = false;
+
+    // The parameters changed: the visible plots are stale until the next Plot.
+    markParamsDirty();
+
+    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                            "Resolution preset: " + preset,
+                                            explanation
+                                                + "\n\nWindow size set to " + juce::String (winSeconds * 1000.0, 0)
+                                                + " ms, overlap to " + juce::String (overlapSeconds * 1000.0, 0)
+                                                + " ms, NFFT to " + juce::String (nfft)
+                                                + ".\n\nPress Plot to recompute the analysis.");
 }
 
 bool AnalysisWindow::spectrogramSizeIsSafe (const StftParams& params, int winLen, int hop)
@@ -659,12 +842,10 @@ void AnalysisWindow::showStft()
 {
     clearPlots();
 
-    const auto params = currentStftParams();
+    auto params = currentStftParams();
     const int winLen = std::max (1, static_cast<int> (params.windowSizeSeconds * signal.sampleRate));
+    autoCorrectParameters (params, winLen); // fixes invalid values, informs the user
     const int nfft = params.nfft;
-
-    if (! stftParametersValid (params, winLen))
-        return;
 
     const auto window = makeWindow (params.windowType, static_cast<size_t> (winLen), params.kaiserBeta);
 
@@ -760,14 +941,12 @@ void AnalysisWindow::showSpectrogram (bool withStft)
 {
     clearPlots();
 
-    const auto params = currentStftParams();
+    auto params = currentStftParams();
     const int winLen = std::max (1, static_cast<int> (params.windowSizeSeconds * signal.sampleRate));
+    autoCorrectParameters (params, winLen); // may adjust nfft/overlap/min freq
     const int hop = std::max (1, winLen - static_cast<int> (params.overlapSeconds * signal.sampleRate));
     const double minF = std::max (0.0, params.minFrequencyHz);
     const double maxF = std::min (params.maxFrequencyHz, signal.sampleRate / 2.0);
-
-    if (! stftParametersValid (params, winLen))
-        return;
 
     if (! spectrogramSizeIsSafe (params, winLen, hop))
         return;
@@ -994,13 +1173,11 @@ void AnalysisWindow::showSpectralCentroid()
 {
     clearPlots();
 
-    const auto params = currentStftParams();
+    auto params = currentStftParams();
     const int winLen = std::max (1, static_cast<int> (params.windowSizeSeconds * signal.sampleRate));
+    autoCorrectParameters (params, winLen); // may adjust nfft/overlap/min freq
     const int hop = std::max (1, winLen - static_cast<int> (params.overlapSeconds * signal.sampleRate));
     const auto window = makeWindow (params.windowType, static_cast<size_t> (winLen), params.kaiserBeta);
-
-    if (! stftParametersValid (params, winLen))
-        return;
 
     // PSD of the windowed segment (like matplotlib ax.psd) with centroid line.
     auto& p1 = newPlot ("Spectral Centroid", "Frequency (Hz)", "Power");
@@ -1155,12 +1332,10 @@ void AnalysisWindow::showFiltering()
     }
     else
     {
-        const auto params = currentStftParams();
+        auto params = currentStftParams();
         const int winLen = std::max (1, static_cast<int> (params.windowSizeSeconds * signal.sampleRate));
+        autoCorrectParameters (params, winLen); // may adjust nfft/overlap/min freq
         const int hop = std::max (1, winLen - static_cast<int> (params.overlapSeconds * signal.sampleRate));
-
-        if (! stftParametersValid (params, winLen))
-            return;
 
         if (! spectrogramSizeIsSafe (params, winLen, hop))
             return;
@@ -1223,6 +1398,73 @@ void AnalysisWindow::showFiltering()
             return juce::String ("time = ") + juce::String (x, 2) + " s, freq = " + formatFreq (y);
         };
         enableSpanSelection (p1, filteredShared);
+    }
+
+    // DAW-style overlay: the filter's magnitude response curve drawn on top of
+    // the original and filtered spectra, like an EQ curve over an analyser.
+    // (The spectra use a Hanning window, matching the Fourier Transform view.)
+    {
+        std::vector<double> respFreqs, respDb;
+        {
+            const int numPoints = 1000;
+            const double f0 = 10.0, f1 = signal.sampleRate / 2.0;
+            respFreqs.resize (static_cast<size_t> (numPoints));
+            respDb.resize (static_cast<size_t> (numPoints));
+            for (int i = 0; i < numPoints; ++i)
+            {
+                const double f = f0 * std::pow (f1 / f0, static_cast<double> (i) / (numPoints - 1));
+                double m = 0.0, ph = 0.0;
+                filter.response (f, signal.sampleRate, m, ph);
+                respFreqs[static_cast<size_t> (i)] = f;
+                respDb[static_cast<size_t> (i)] = m;
+            }
+        }
+
+        const auto spectrumOf = [this] (const float* samples, size_t n) {
+            const int fftSize = nextPowerOfTwo (static_cast<int> (n));
+            const auto windowFn = makeWindow (WindowType::hanning, n, 0.0f);
+            std::vector<float> windowed (n);
+            for (size_t i = 0; i < n; ++i)
+                windowed[i] = samples[i] * windowFn[i];
+
+            const auto spectrum = realSpectrum (windowed.data(), static_cast<int> (n), fftSize,
+                                                1.0f / static_cast<float> (fftSize));
+            Plot::LineSeries line;
+            line.envelope = false;
+            for (size_t k = 1; k + 1 < spectrum.magnitudes.size(); ++k)
+            {
+                line.x.push_back (static_cast<double> (k) * signal.sampleRate / fftSize);
+                line.y.push_back (20.0 * std::log10 (spectrum.magnitudes[k] + 1e-10f));
+            }
+            return line;
+        };
+
+        auto& p2 = newPlot ("Filter Response & Spectra (" + type + ")", "Frequency (Hz)", "Magnitude (dB)");
+        p2.setXLog (true);
+        p2.setXRangesFor (20.0, signal.sampleRate / 2.0);
+        p2.setYRangesFor (-160.0, 0.0);
+
+        auto origLine = spectrumOf (signal.samples.data(), signal.samples.size());
+        origLine.colour = juce::Colours::blue;
+        origLine.width = 1.0f;
+        p2.addLine (std::move (origLine));
+
+        auto filtLine = spectrumOf (filtered.data(), filtered.size());
+        filtLine.colour = juce::Colours::darkred;
+        filtLine.width = 1.0f;
+        p2.addLine (std::move (filtLine));
+
+        Plot::LineSeries response;
+        response.colour = juce::Colours::orange;
+        response.width = 2.0f;
+        response.x = respFreqs;
+        response.y = respDb;
+        response.envelope = false;
+        p2.addLine (std::move (response));
+
+        p2.onHoverText = [] (double x, double y) {
+            return juce::String ("freq = ") + formatFreq (x) + ", magnitude = " + formatDb (y);
+        };
     }
 }
 
