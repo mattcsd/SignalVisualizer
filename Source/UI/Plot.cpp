@@ -229,9 +229,21 @@ double Plot::pxToDataY (double y) const
     return fractionToY (t);
 }
 
+int Plot::legendHeight() const
+{
+    for (const auto& s : lines)
+        if (s.name.isNotEmpty())
+            return 20;
+    return 0;
+}
+
 void Plot::updatePlotArea()
 {
-    plotArea = getLocalBounds().reduced (leftMargin, topMargin).withTrimmedBottom (bottomMargin).withTrimmedRight (rightMargin);
+    // Reserve room under the plot for the checkable legend (when any line has
+    // a name) and to the right of it for the spectrogram colour bar.
+    plotArea = getLocalBounds().reduced (leftMargin, topMargin)
+                  .withTrimmedBottom (bottomMargin + legendHeight())
+                  .withTrimmedRight (rightMargin + (hasSpectrogram ? colorbarReserveWidth : 0));
 }
 
 void Plot::resized()
@@ -404,21 +416,19 @@ std::vector<double> Plot::niceTicks (double lo, double hi, int maxTicks, bool lo
 //==============================================================================
 void Plot::drawColorbar (juce::Graphics& g)
 {
-    // A vertical colour bar on the right of the plot area, mirroring the
-    // colorbar matplotlib drew for spectrograms (dB scale, magma colormap).
+    // A vertical colour bar to the right of the plot area (outside the axis),
+    // mirroring the colorbar matplotlib drew for spectrograms (dB scale, magma
+    // colormap). Keeping it outside the plot area leaves the time axis ending
+    // exactly where the data ends instead of under the bar.
     const int barW = 14;
-    const int gap = 5;
+    const int gap = 6;
     const int labelW = 34;
 
-    const auto bar = juce::Rectangle<int> (plotArea.getRight() - barW - gap - labelW, plotArea.getY(),
+    const auto bar = juce::Rectangle<int> (plotArea.getRight() + gap, plotArea.getY(),
                                            barW, plotArea.getHeight());
 
     if (bar.getHeight() <= 2 || bar.getWidth() <= 0)
         return;
-
-    // Opaque backdrop so the spectrogram doesn't show through.
-    g.setColour (juce::Colours::white);
-    g.fillRect (bar.getX() - 2, bar.getY() - 2, bar.getWidth() + 4 + labelW, bar.getHeight() + 4);
 
     for (int y = 0; y < bar.getHeight(); ++y)
     {
@@ -663,7 +673,7 @@ void Plot::drawLineSeries (juce::Graphics& g)
 
     for (const auto& s : lines)
     {
-        if (s.x.size() < 2)
+        if (! s.visible || s.x.size() < 2)
             continue;
 
         std::vector<double> dx, dy;
@@ -776,9 +786,84 @@ void Plot::drawMarkers (juce::Graphics& g)
     }
 }
 
+void Plot::drawLegend (juce::Graphics& g)
+{
+    legendRects.clear();
+
+    std::vector<const LineSeries*> entries;
+    for (const auto& s : lines)
+        if (s.name.isNotEmpty())
+            entries.push_back (&s);
+
+    if (entries.empty())
+        return;
+
+    const auto font = juce::Font (juce::FontOptions{}.withHeight (12.0f));
+    g.setFont (font);
+
+    const int cb = 12;    // checkbox
+    const int sw = 16;    // colour swatch
+    const int gap = 5;
+    const int entryGap = 14;
+
+    int totalW = -entryGap;
+    for (const auto* s : entries)
+        totalW += entryGap + cb + gap + sw + gap
+                  + static_cast<int> (juce::GlyphArrangement::getStringWidth (font, s->name));
+
+    int x = plotArea.getCentreX() - totalW / 2;
+    const int y = plotArea.getBottom() + 36; // below the x tick labels + axis label
+
+    for (const auto* s : entries)
+    {
+        const auto cbRect = juce::Rectangle<int> (x, y, cb, cb);
+        g.setColour (juce::Colours::black);
+        g.drawRect (cbRect.toFloat(), 1.0f);
+        if (s->visible)
+        {
+            g.setColour (s->colour);
+            g.fillRect (cbRect.reduced (3));
+        }
+
+        g.setColour (s->visible ? s->colour : juce::Colours::lightgrey);
+        g.fillRect (x + cb + gap, y + cb / 2 - 1, sw, 3);
+
+        const auto textRect = juce::Rectangle<int> (x + cb + gap + sw + gap, y - 1,
+                                                    static_cast<int> (juce::GlyphArrangement::getStringWidth (font, s->name)) + 4,
+                                                    cb + 2);
+        g.setColour (s->visible ? juce::Colours::black : juce::Colours::grey);
+        g.drawText (s->name, textRect, juce::Justification::left, false);
+
+        legendRects.push_back (juce::Rectangle<int> (x, y, textRect.getRight() - x, cb));
+        x = textRect.getRight() + entryGap;
+    }
+}
+
+void Plot::toggleLegendLine (size_t legendIndex)
+{
+    size_t idx = 0;
+    for (auto& s : lines)
+    {
+        if (s.name.isEmpty())
+            continue;
+        if (idx++ == legendIndex)
+        {
+            s.visible = ! s.visible;
+            if (onLegendToggle)
+                onLegendToggle (s.name, s.visible);
+            repaint();
+            return;
+        }
+    }
+}
+
 void Plot::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colours::white);
+
+    // The plot area depends on the legend (line names) and the spectrogram
+    // colour bar, which can both change after the last resize.
+    updatePlotArea();
 
     if (hasSpectrogram)
     {
@@ -804,6 +889,7 @@ void Plot::paint (juce::Graphics& g)
     drawAxes (g);
     drawLineSeries (g);
     drawMarkers (g);
+    drawLegend (g);
 
     if (hoverActive && ! selecting && onHoverText)
     {
@@ -935,6 +1021,15 @@ bool Plot::keyPressed (const juce::KeyPress& key)
 
 void Plot::mouseDown (const juce::MouseEvent& e)
 {
+    // Legend checkboxes (below the plot area) toggle their line's visibility.
+    if (e.mods.isLeftButtonDown() && ! legendRects.empty())
+        for (size_t i = 0; i < legendRects.size(); ++i)
+            if (legendRects[i].contains (e.getPosition()))
+            {
+                toggleLegendLine (i);
+                return;
+            }
+
     if (! plotArea.contains (e.getPosition()))
         return;
 

@@ -9,6 +9,7 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -60,6 +61,7 @@ private:
     std::vector<std::unique_ptr<PlotWindow>> plotWindows;
     std::vector<Plot*> plots;        // non-owning view of plotWindows' plots
     std::vector<Plot*> timePlots;    // plots whose x-axis is time (cursor/highlight)
+    std::vector<juce::String> plotMethodTags; // analysis method that opened each plot
     int nextPlotX = 0, nextPlotY = 0;
     std::function<void()> refreshSpectrum; // re-computes the STFT spectrum at midPointSeconds
 
@@ -112,13 +114,14 @@ private:
     juce::Colour plotButtonDefaultColour;
     void markParamsDirty();
 
-    // Controls grouped for fading: when a group does not apply to the current
-    // method, its members are dimmed (and disabled) so the inactive sections
-    // are visually obvious.
-    std::vector<juce::Component*> filterGroup;
-    std::vector<juce::Component*> pitchGroup;
-    std::vector<juce::Component*> showPitchRow;
-    static void setGroupFaded (const std::vector<juce::Component*>& group, bool faded);
+    // Label/control pairs collected by buildUi. updateUiState() fades (dims)
+    // each pair whenever the control is disabled for the current method, so
+    // inactive sections are visually obvious.
+    std::vector<std::pair<juce::Component*, juce::Component*>> labelledControls;
+
+    // Filtering view: per-line show/hide choices made through the legend
+    // checkboxes under the plots, keyed by line name so they survive replots.
+    std::map<juce::String, bool> lineVisibility;
 
     // ---- helpers ----------------------------------------------------------
     void buildUi();
@@ -137,8 +140,13 @@ private:
     void showSpectralCentroid();
     void showFiltering();
 
-    Plot& newPlot (juce::String title, juce::String xLabel, juce::String yLabel, bool timeAxis = false);
+    Plot& newPlot (juce::String title, juce::String xLabel, juce::String yLabel,
+                   bool timeAxis = false, bool sideBySide = false);
     void clearPlots();
+
+    /** Removes the plot windows opened for one analysis method. Re-plotting a
+        method replaces its own windows while other methods stay side by side. */
+    void clearMethodPlots (juce::String method);
     void enableSpanSelection (Plot& plot, std::shared_ptr<const Signal> playSignal = {});
     bool spectrogramSizeIsSafe (const StftParams& params, int winLen, int hop);
 

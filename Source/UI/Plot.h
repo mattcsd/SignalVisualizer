@@ -36,6 +36,14 @@ public:
             should draw the peak line only (envelope filling makes a spectrum
             look like a solid band). */
         bool envelope = true;
+        /** Toggleable visibility (used by checkboxes, e.g. show/hide the
+            filtered signal); the series stays in place so toggling is cheap. */
+        bool visible = true;
+
+        /** Display name for the legend drawn under the plot. A non-empty name
+            adds a checkable legend entry (colour swatch + text); clicking it
+            toggles the line's visibility. */
+        juce::String name;
     };
 
     /** A text label anchored at a data x position (drawn near the top of the
@@ -106,6 +114,10 @@ public:
 
     /** Hover coordinate readout (formatted by the owner). */
     std::function<juce::String (double x, double y)> onHoverText;
+
+    /** Called when a legend checkbox is toggled: (line name, new visibility).
+        Lets the owner keep per-line choices across replots. */
+    std::function<void (const juce::String& name, bool visible)> onLegendToggle;
 
     // ---- transforms -------------------------------------------------------
     double dataToPxX (double x) const;
@@ -179,6 +191,19 @@ private:
 
     juce::Rectangle<int> plotArea;
     int leftMargin = 64, rightMargin = 20, topMargin = 28, bottomMargin = 40;
+
+    // Width reserved to the right of the plot area for the spectrogram colour
+    // bar (bar + gap + dB labels). Keeping it outside the plot area means the
+    // x axis ends exactly where the data ends.
+    static constexpr int colorbarReserveWidth = 58;
+
+    // Legend (checkable line entries under the plot): entry hit rects
+    // recomputed in paint() and hit-tested by mouseDown.
+    std::vector<juce::Rectangle<int>> legendRects;
+
+    int legendHeight() const;                  // 0 when no line has a name
+    void drawLegend (juce::Graphics& g);
+    void toggleLegendLine (size_t legendIndex);
 
     void updatePlotArea();
     void drawColorbar (juce::Graphics& g);
